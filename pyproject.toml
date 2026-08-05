@@ -1,0 +1,46 @@
+[project]
+name = "mcp-especialista-esocial"
+version = "1.0.0"
+description = "Servidor MCP com conhecimento profundo do eSocial S-1.3 — leiaute completo, regras de validação, MOS e Notas Técnicas indexados."
+requires-python = ">=3.11"
+dependencies = [
+    "fastmcp>=2.0",
+    "asyncpg>=0.29",
+    "pgvector>=0.2",
+    "lxml>=5.0",
+    "pydantic>=2.0",
+    "python-dotenv>=1.0",
+    "sentence-transformers>=5.6.1",
+    "httpx>=0.27",
+    "beautifulsoup4>=4.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "hypothesis>=6.0",
+    "testcontainers>=4.0",
+    "ruff>=0.4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/especialista_esocial"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP", "B", "SIM"]
+ignore = ["E501"]
