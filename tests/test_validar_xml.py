@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from especialista_esocial.models import ValidationError, ValidationResult
 from especialista_esocial.infra.schema_cache import SchemaCache
+from especialista_esocial.models import ValidationError
 from especialista_esocial.tools.validar_xml import (
     _format_invalid,
     _format_valid,

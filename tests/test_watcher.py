@@ -220,7 +220,7 @@ class TestHotReload:
 
         # Mock responses
         mock_adapter.query_one.return_value = None  # hash não existe
-        
+
         with patch.object(watcher, "_fetch_page") as mock_page, \
              patch.object(watcher, "_fetch_binary") as mock_binary:
             mock_page.return_value = '<a href="/manuais/2026-01-01_esquemas_xsd_v_s_01_03_00.zip">XSD</a>'

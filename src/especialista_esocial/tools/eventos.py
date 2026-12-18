@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from especialista_esocial.models.evento import EventoModel, EventoSummary
     from especialista_esocial.core.repository import EsocialRepository
+    from especialista_esocial.models.evento import EventoModel, EventoSummary
 
 
 def _format_list_compact(eventos: list[EventoSummary]) -> str:

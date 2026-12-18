@@ -21,7 +21,7 @@ VALID_MODULOS = ["eventos", "campos_xsd", "regras", "tabelas", "enums", "tipos",
 
 def _format_results_compact(results: list) -> str:
     """Formata resultados em prose compacta.
-    
+
     Aceita list[dict] ou list[SearchResult].
     """
     if not results:
@@ -48,20 +48,20 @@ def _format_results_compact(results: list) -> str:
             lines.append(f"  {preview}")
         score = r.get("score") or r.get("rrf_score") or 0
         lines.append(f"  score: {score:.4f}")
-    
+
     lines.extend([
         "",
         "→ eventos(mode='get', evento='<codigo>') para detalhes",
         "→ xsd(mode='get', evento='<codigo>') para campos XSD",
         "→ regras(mode='get', nome='<REGRA_*>') para regras",
     ])
-    
+
     return "\n".join(lines)
 
 
 def _format_results_full(results: list) -> str:
     """Formata resultados como JSON completo.
-    
+
     Aceita list[dict] ou list[SearchResult].
     """
     # Converte Pydantic models para dict
@@ -102,7 +102,7 @@ def register_busca(server: FastMCP, get_repo: callable, get_embedding_service: c
 
         # Gerar embedding da query (com contexto eSocial + cache)
         embedding = await emb_service.get_embedding(query.strip(), add_context=True)
-        
+
         # Busca híbrida (vetorial + FTS com RRF)
         results = await repo.busca_hibrida_v2(query.strip(), embedding, limit)
 

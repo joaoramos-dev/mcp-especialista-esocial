@@ -2,7 +2,7 @@
 
 Task 3.8 - Property 3: Entity Retrieval by Valid ID
 Task 3.8 - Property 4: Invalid Entity ID Error with Suggestions
-Task 3.10 - Property 5: XSD Campos for All Eventos  
+Task 3.10 - Property 5: XSD Campos for All Eventos
 Task 3.10 - Property 6: Campo Search Across Eventos
 Task 3.13 - Property 10: Filter by Evento Returns Applicable Items
 Validates: Requirements 3.2, 3.3, 4.1, 4.2, 4.3, 6.3, 7.3, 20.2
@@ -10,22 +10,20 @@ Validates: Requirements 3.2, 3.3, 4.1, 4.2, 4.3, 6.3, 7.3, 20.2
 
 from __future__ import annotations
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from especialista_esocial.models import CampoXSD, EventoModel, EventoSummary
 from especialista_esocial.tools.eventos import (
     _format_evento_compact,
-    _format_not_found,
     _format_list_compact,
+    _format_not_found,
 )
 from especialista_esocial.tools.xsd import (
     _build_tree,
     _format_busca_compact,
     _format_campos_compact,
 )
-from especialista_esocial.models import CampoXSD, EventoModel, EventoSummary
-
 
 # Sample valid evento codes
 SAMPLE_EVENTOS = ["S-1000", "S-1200", "S-2200", "S-2300", "S-1210"]
@@ -84,7 +82,7 @@ class TestXSDCamposFormatting:
     def test_campos_compact_shows_evento(self) -> None:
         """Campos compact shows evento code."""
         campos = [
-            CampoXSD(nome="cpfTrab", tipo="E", ocorrencia="1-1", obrig="Sim", 
+            CampoXSD(nome="cpfTrab", tipo="E", ocorrencia="1-1", obrig="Sim",
                      parent="trabalhador", desc="CPF", validacao="", valores=[]),
         ]
         result = _format_campos_compact("S-1200", campos)
@@ -176,7 +174,7 @@ class TestEventoFormatting:
 
 class TestXSDCamposProperties:
     """Property 5: XSD Campos for All Eventos.
-    
+
     For any valid evento code, xsd(mode='get') returns non-empty list
     of CampoXSD with all required fields populated.
     """
@@ -239,7 +237,7 @@ class TestXSDCamposProperties:
 
 class TestCampoSearchProperties:
     """Property 6: Campo Search Across Eventos.
-    
+
     For any campo name that exists, xsd(mode='campo') returns
     all occurrences across all eventos where it appears.
     """

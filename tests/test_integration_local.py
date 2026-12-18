@@ -17,8 +17,10 @@ import os
 from pathlib import Path
 
 import pytest
-
 from dotenv import load_dotenv
+
+from especialista_esocial.core.repository import EsocialRepository
+from especialista_esocial.infra.postgres import PostgresAdapter
 
 # Load .env
 env_path = Path(__file__).parent.parent / ".env"
@@ -30,7 +32,7 @@ def _database_available() -> bool:
     import asyncio
     try:
         import asyncpg
-        
+
         async def check():
             dsn = os.environ.get("DATABASE_URL")
             if not dsn:
@@ -41,7 +43,7 @@ def _database_available() -> bool:
                 return True
             except Exception:
                 return False
-        
+
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -56,10 +58,6 @@ pytestmark = pytest.mark.skipif(
     not _database_available(),
     reason="Local PostgreSQL not available - run docker-compose up"
 )
-
-
-from especialista_esocial.infra.postgres import PostgresAdapter
-from especialista_esocial.core.repository import EsocialRepository
 
 
 @pytest.fixture
@@ -123,7 +121,7 @@ class TestRepositoryLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_evento(eventos[0].codigo)
         assert result is not None
         assert result.codigo == eventos[0].codigo
@@ -134,11 +132,11 @@ class TestRepositoryLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         codigo = eventos[0].codigo
         result_upper = await repo.get_evento(codigo.upper())
         result_lower = await repo.get_evento(codigo.lower())
-        
+
         assert result_upper is not None
         assert result_lower is not None
         assert result_upper.codigo == result_lower.codigo
@@ -159,7 +157,7 @@ class TestRegrasLocal:
         regras = await repo.list_regras()
         if not regras:
             pytest.skip("No regras in database")
-        
+
         result = await repo.get_regra(regras[0].nome)
         assert result is not None
         assert result.nome == regras[0].nome
@@ -170,7 +168,7 @@ class TestRegrasLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_regras_by_evento(eventos[0].codigo)
         assert isinstance(result, list)
 
@@ -190,7 +188,7 @@ class TestTabelasLocal:
         tabelas = await repo.list_tabelas()
         if not tabelas:
             pytest.skip("No tabelas in database")
-        
+
         result = await repo.get_tabela(tabelas[0].nome)
         assert result is not None
         assert result.nome == tabelas[0].nome
@@ -229,7 +227,7 @@ class TestXSDLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_xsd_campos(eventos[0].codigo)
         assert isinstance(result, list)
 
@@ -249,7 +247,7 @@ class TestMOSLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_mos(eventos[0].codigo)
         assert isinstance(result, list)
 
@@ -269,7 +267,7 @@ class TestRelacoesLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_relacoes(eventos[0].codigo)
         assert isinstance(result, list)
 
@@ -279,7 +277,7 @@ class TestRelacoesLocal:
         eventos = await repo.list_eventos()
         if not eventos:
             pytest.skip("No eventos in database")
-        
+
         result = await repo.get_relacoes_chain(eventos[0].codigo)
         assert result is not None
         assert result.evento == eventos[0].codigo.upper()

@@ -719,7 +719,7 @@ class EsocialRepository:
             WITH resultados AS (
                 -- Eventos
                 SELECT 'eventos' AS tabela, codigo AS ref, descricao AS preview,
-                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')),
                                plainto_tsquery('portuguese', $1)) AS score
                 FROM eventos
                 WHERE to_tsvector('portuguese', COALESCE(descricao, '')) @@ plainto_tsquery('portuguese', $1)
@@ -728,7 +728,7 @@ class EsocialRepository:
 
                 -- Campos XSD
                 SELECT 'campos_xsd', evento_codigo || '.' || nome, descricao,
-                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')),
                                plainto_tsquery('portuguese', $1))
                 FROM campos_xsd
                 WHERE to_tsvector('portuguese', COALESCE(descricao, '')) @@ plainto_tsquery('portuguese', $1)
@@ -737,7 +737,7 @@ class EsocialRepository:
 
                 -- Regras
                 SELECT 'regras', nome, descricao,
-                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')),
                                plainto_tsquery('portuguese', $1))
                 FROM regras
                 WHERE to_tsvector('portuguese', COALESCE(descricao, '')) @@ plainto_tsquery('portuguese', $1)
@@ -746,7 +746,7 @@ class EsocialRepository:
 
                 -- Tabelas de domínio
                 SELECT 'tabelas', nome, descricao,
-                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')),
                                plainto_tsquery('portuguese', $1))
                 FROM tabelas_dominio
                 WHERE to_tsvector('portuguese', COALESCE(descricao, '')) @@ plainto_tsquery('portuguese', $1)
@@ -755,7 +755,7 @@ class EsocialRepository:
 
                 -- Enums
                 SELECT 'enums', nome, descricao,
-                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(descricao, '')),
                                plainto_tsquery('portuguese', $1))
                 FROM enums
                 WHERE to_tsvector('portuguese', COALESCE(descricao, '')) @@ plainto_tsquery('portuguese', $1)
@@ -764,7 +764,7 @@ class EsocialRepository:
 
                 -- Tipos
                 SELECT 'tipos', nome, doc,
-                       ts_rank(to_tsvector('portuguese', COALESCE(doc, '')), 
+                       ts_rank(to_tsvector('portuguese', COALESCE(doc, '')),
                                plainto_tsquery('portuguese', $1))
                 FROM tipos
                 WHERE to_tsvector('portuguese', COALESCE(doc, '')) @@ plainto_tsquery('portuguese', $1)
@@ -797,7 +797,7 @@ class EsocialRepository:
 
         # Busca paralela
         fts_task = self.busca_fts_multi(query, limit * 2)
-        
+
         if embedding:
             vec_task = self.busca_vetorial_multi(embedding, limit * 2)
             fts_results, vec_results = await asyncio.gather(fts_task, vec_task)
@@ -812,7 +812,7 @@ class EsocialRepository:
     @staticmethod
     def _rrf_merge(fts: list[dict], vec: list[dict], k: int = 60) -> list[dict]:
         """Reciprocal Rank Fusion: score = sum(1 / (k + rank)).
-        
+
         Combina rankings de FTS e vetorial dando peso igual a ambos.
         Aceita 'tabela' ou 'modulo' como chave de identificação.
         """

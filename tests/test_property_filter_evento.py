@@ -9,12 +9,11 @@ tabelas(mode='by_evento') SHALL return only items associated with that evento.
 
 from __future__ import annotations
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from especialista_esocial.models.regra import RegraModel, RegraSummary
-from especialista_esocial.models.tabela import TabelaModel, TabelaSummary
+from especialista_esocial.models.regra import RegraModel
+from especialista_esocial.models.tabela import TabelaSummary
 from especialista_esocial.tools.regras import (
     _format_regras_by_evento_compact,
     _format_regras_by_evento_full,
@@ -23,7 +22,6 @@ from especialista_esocial.tools.tabelas import (
     _format_tabelas_by_evento_compact,
     _format_tabelas_by_evento_full,
 )
-
 
 SAMPLE_EVENTOS = ["S-1000", "S-1200", "S-2200", "S-2300", "S-1010"]
 

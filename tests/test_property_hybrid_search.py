@@ -15,8 +15,7 @@ a valid response without crashing or raising unhandled exceptions.
 
 from __future__ import annotations
 
-import pytest
-from hypothesis import given, settings, assume
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from especialista_esocial.core.repository import EsocialRepository

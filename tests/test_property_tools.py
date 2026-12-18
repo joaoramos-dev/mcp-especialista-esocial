@@ -11,8 +11,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from especialista_esocial.tools.how_to_use import TOOLS, _format_invalid_tool, _format_tool_doc, _format_tool_list
-
+from especialista_esocial.tools.how_to_use import (
+    TOOLS,
+    _format_invalid_tool,
+    _format_tool_doc,
+    _format_tool_list,
+)
 
 # All valid tool names
 VALID_TOOL_NAMES = list(TOOLS.keys())
@@ -81,6 +85,6 @@ class TestToolList:
         result = _format_tool_list()
         # Each tool should have some text after it (description)
         lines = result.split("\n")
-        tool_lines = [l for l in lines if any(t in l for t in VALID_TOOL_NAMES)]
+        tool_lines = [line for line in lines if any(t in line for t in VALID_TOOL_NAMES)]
         # Most tool lines should have more than just the tool name
         assert len(tool_lines) >= len(VALID_TOOL_NAMES) // 2

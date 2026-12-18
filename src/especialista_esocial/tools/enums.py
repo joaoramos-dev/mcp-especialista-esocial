@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from especialista_esocial.models.xsd import EnumModel, EnumSummary
     from especialista_esocial.core.repository import EsocialRepository
+    from especialista_esocial.models.xsd import EnumModel, EnumSummary
 
 
 def _format_list_compact(enums: list[EnumSummary]) -> str:

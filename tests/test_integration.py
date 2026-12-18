@@ -12,10 +12,13 @@ automatically if Docker is not available.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
+from testcontainers.community.postgres import PostgresContainer
+
+from especialista_esocial.core.repository import EsocialRepository
+from especialista_esocial.infra.postgres import PostgresAdapter
 
 # Skip all tests if testcontainers not available
 pytest.importorskip("testcontainers")
@@ -38,13 +41,6 @@ pytestmark = pytest.mark.skipif(
     reason="Docker not available - skipping integration tests"
 )
 
-from testcontainers.community.postgres import PostgresContainer
-
-from especialista_esocial.infra.postgres import PostgresAdapter
-from especialista_esocial.models.search import SearchResult
-from especialista_esocial.core.repository import EsocialRepository
-
-
 # Schema SQL path
 SCHEMA_PATH = Path(__file__).parent.parent / "schema-pg11.sql"
 
@@ -52,7 +48,7 @@ SCHEMA_PATH = Path(__file__).parent.parent / "schema-pg11.sql"
 @pytest.fixture(scope="module")
 def postgres_container():
     """Start PostgreSQL container for integration tests.
-    
+
     Uses postgres:11 for CI compatibility (no pgvector).
     In production, use postgres:16 with pgvector extension.
     """
@@ -63,7 +59,7 @@ def postgres_container():
         password="test",
         dbname="test_esocial",
     )
-    
+
     try:
         container.start()
         yield container
@@ -81,7 +77,7 @@ def database_url(postgres_container) -> str:
 async def adapter(database_url: str) -> PostgresAdapter:
     """Create adapter connected to test database."""
     adapter = await PostgresAdapter.create(database_url)
-    
+
     # Setup schema
     if SCHEMA_PATH.exists():
         schema_sql = SCHEMA_PATH.read_text()
@@ -89,7 +85,7 @@ async def adapter(database_url: str) -> PostgresAdapter:
         schema_sql = _strip_vector_parts(schema_sql)
         async with adapter.pool.acquire() as conn:
             await conn.execute(schema_sql)
-    
+
     yield adapter
     await adapter.close()
 
@@ -104,7 +100,7 @@ def _strip_vector_parts(sql: str) -> str:
     """Remove pgvector-specific parts from schema for pg11 compatibility."""
     lines = []
     skip_until_semicolon = False
-    
+
     for line in sql.split("\n"):
         # Skip vector extension
         if "CREATE EXTENSION" in line and "vector" in line:
@@ -120,14 +116,14 @@ def _strip_vector_parts(sql: str) -> str:
         if "vector_cosine_ops" in line:
             skip_until_semicolon = True
             continue
-            
+
         if skip_until_semicolon:
             if ";" in line:
                 skip_until_semicolon = False
             continue
-            
+
         lines.append(line)
-    
+
     return "\n".join(lines)
 
 
@@ -208,7 +204,7 @@ class TestRepositoryWithData:
             '{"predecessores": ["S-1000"]}',
             '[]',
         ))
-        
+
         # Insert test regra
         await adapter.execute("""
             INSERT INTO regras (nome, descricao, eventos, campos, condicao)
@@ -221,7 +217,7 @@ class TestRepositoryWithData:
             '["cpfTrab"]',
             None,
         ))
-        
+
         # Insert test tabela
         await adapter.execute("""
             INSERT INTO tabelas_dominio (nome, descricao, valores, eventos)
@@ -233,7 +229,7 @@ class TestRepositoryWithData:
             '[{"codigo": "101", "descricao": "Empregado"}]',
             '["S-1200", "S-2200"]',
         ))
-        
+
         return repo
 
     @pytest.mark.asyncio
@@ -301,7 +297,7 @@ class TestFTSIntegration:
             "Ativo",
             '[]', '[]', '{}', '[]',
         ))
-        
+
         # Insert MOS content
         await adapter.execute("""
             INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem)
@@ -314,7 +310,7 @@ class TestFTSIntegration:
             "Este evento registra a remuneração do trabalhador vinculado ao RGPS.",
             1,
         ))
-        
+
         return repo
 
     @pytest.mark.asyncio
@@ -355,7 +351,7 @@ class TestCaseInsensitiveQueries:
         result2 = await case_repo.get_evento("S-2200")
         # Mixed
         result3 = await case_repo.get_evento("s-2200")
-        
+
         assert result1 is not None
         assert result2 is not None
         assert result3 is not None

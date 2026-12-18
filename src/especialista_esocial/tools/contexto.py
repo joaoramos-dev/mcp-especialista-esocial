@@ -14,11 +14,11 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
+    from especialista_esocial.core.repository import EsocialRepository
     from especialista_esocial.models.evento import EventoModel
     from especialista_esocial.models.regra import RegraModel
     from especialista_esocial.models.relacao import RelacaoChain
     from especialista_esocial.models.xsd import CampoXSD
-    from especialista_esocial.core.repository import EsocialRepository
 
 
 def _format_compact(

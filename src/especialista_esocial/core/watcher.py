@@ -17,16 +17,18 @@ Patterns de URL:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import io
 import json
 import logging
 import re
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -109,10 +111,8 @@ class EsocialWatcher:
 
         last_sync = None
         if last_sync_str:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 last_sync = datetime.fromisoformat(last_sync_str)
-            except (ValueError, TypeError):
-                pass
 
         # Tentar extrair versão do XSD do diretório
         xsd_version = None
@@ -135,7 +135,7 @@ class EsocialWatcher:
         """Adiciona entrada no log de sincronização."""
         log = await self.get_metadata("sync_log") or []
         log.append({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "success": result.success,
             "changed": result.changed,
             "message": result.message,
@@ -171,14 +171,14 @@ class EsocialWatcher:
 
     async def _find_xsd_zip_url(self, html: str) -> str | None:
         """Extrai URL do ZIP dos XSDs mais recente da página.
-        
+
         Pattern real: /manuais/YYYY-MM-DD_esquemas_xsd_v_s_01_03_00.zip
         Exemplo: 2026-07-01_esquemas_xsd_v_s_01_03_00.zip (CNPJ alfanumérico)
         """
         # Busca todos os ZIPs de esquemas XSD com data no nome
         pattern = r'href="([^"]*(\d{4}-\d{2}-\d{2})_esquemas_xsd[^"]*\.zip)"'
         matches = re.findall(pattern, html, re.IGNORECASE)
-        
+
         if not matches:
             # Fallback: qualquer ZIP com "xsd" no nome
             fallback = r'href="([^"]+xsd[^"]*\.zip)"'
@@ -189,16 +189,16 @@ class EsocialWatcher:
                     url = f"https://www.gov.br{url}"
                 return url
             return None
-        
+
         # Ordenar por data (YYYY-MM-DD) descendente e remover duplicatas
         unique = {}
         for url, date in matches:
             if url not in unique:
                 unique[url] = date
-        
+
         sorted_urls = sorted(unique.items(), key=lambda x: x[1], reverse=True)
         url = sorted_urls[0][0]
-        
+
         if not url.startswith("http"):
             url = f"https://www.gov.br{url}"
         return url
@@ -358,7 +358,7 @@ class EsocialWatcher:
 
     async def check_nt_updates(self) -> SyncResult:
         """Verifica novas Notas Técnicas.
-        
+
         Pattern real: /manuais/nota-tecnica-s-1-3-*.pdf
         """
         logger.info("Verificando Notas Técnicas...")
@@ -370,7 +370,7 @@ class EsocialWatcher:
         # Pattern: nota-tecnica-s-1-3-NNNN-YYYY.pdf ou similar
         nt_pattern = r'href="([^"]*nota-tecnica[^"]*\.pdf)"'
         nt_urls = re.findall(nt_pattern, html, re.IGNORECASE)
-        
+
         current_hashes = await self.get_metadata("nt_hashes") or {}
         new_nts: list[str] = []
 
@@ -391,7 +391,7 @@ class EsocialWatcher:
             current_hashes[url_hash] = {
                 "name": nt_name,
                 "url": url,
-                "detected_at": datetime.now(timezone.utc).isoformat(),
+                "detected_at": datetime.now(UTC).isoformat(),
             }
 
         if new_nts:
@@ -428,7 +428,7 @@ class EsocialWatcher:
             overall_changed = overall_changed or nt_result.changed
 
             # Atualizar timestamp
-            await self.set_metadata("last_sync", datetime.now(timezone.utc).isoformat())
+            await self.set_metadata("last_sync", datetime.now(UTC).isoformat())
             await self.set_metadata("sync_status", "success")
 
             result = SyncResult(True, overall_changed, " | ".join(messages))

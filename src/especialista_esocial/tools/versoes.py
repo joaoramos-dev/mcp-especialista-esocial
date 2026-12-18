@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from especialista_esocial.models.versao import VersaoModel
     from especialista_esocial.core.repository import EsocialRepository
+    from especialista_esocial.models.versao import VersaoModel
 
 
 def _format_atual_compact(versao: VersaoModel) -> str:

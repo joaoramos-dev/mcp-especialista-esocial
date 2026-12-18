@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from testcontainers.community.postgres import PostgresContainer
 
 # Skip if testcontainers not available
 pytest.importorskip("testcontainers")
@@ -39,9 +40,6 @@ pytestmark = pytest.mark.skipif(
     not _docker_available(),
     reason="Docker not available - skipping E2E tests"
 )
-
-from testcontainers.community.postgres import PostgresContainer
-
 
 SCHEMA_PATH = Path(__file__).parent.parent / "db" / "schema.sql"
 SCHEMA_PG11_FALLBACK = """
@@ -259,7 +257,7 @@ async def seeded_database(database_url: str):
     # Seed test data
     await conn.execute("""
         INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas)
-        VALUES 
+        VALUES
             ('S-1000', 'Informações do Empregador', 'Ativo', '[]', '[]', '{}', '[]'),
             ('S-1200', 'Remuneração do trabalhador', 'Ativo', '["S-1000"]', '["REGRA_VALIDA_CPF"]', '{}', '[]'),
             ('S-2200', 'Cadastramento Inicial do Vínculo', 'Ativo', '["S-1000"]', '[]', '{}', '[]')
@@ -268,7 +266,7 @@ async def seeded_database(database_url: str):
 
     await conn.execute("""
         INSERT INTO regras (nome, descricao, eventos, campos)
-        VALUES 
+        VALUES
             ('REGRA_VALIDA_CPF', 'Valida CPF do trabalhador', '["S-1200", "S-2200"]', '["cpfTrab"]'),
             ('REGRA_EXISTE_VINCULO', 'Verifica existência de vínculo', '["S-1200"]', '["matricula"]')
         ON CONFLICT (nome) DO NOTHING
@@ -276,7 +274,7 @@ async def seeded_database(database_url: str):
 
     await conn.execute("""
         INSERT INTO tabelas_dominio (nome, descricao, valores, eventos)
-        VALUES 
+        VALUES
             ('Tabela-01', 'Categorias de Trabalhadores', '[{"codigo": "101", "descricao": "Empregado Geral"}]', '["S-1200"]')
         ON CONFLICT (nome) DO NOTHING
     """)

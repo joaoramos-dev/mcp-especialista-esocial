@@ -5,8 +5,6 @@ Extrai tipos, enums e campos dos arquivos XSD.
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree as ET

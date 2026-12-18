@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from especialista_esocial.models.mos import MosSecao
     from especialista_esocial.core.repository import EsocialRepository
+    from especialista_esocial.models.mos import MosSecao
 
 
 def _truncate(text: str, max_len: int = 200) -> str:

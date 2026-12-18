@@ -11,7 +11,6 @@ also included.
 
 from __future__ import annotations
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -22,7 +21,6 @@ from especialista_esocial.tools.relacoes import (
     _format_get_compact,
     _format_get_full,
 )
-
 
 SAMPLE_EVENTOS = ["S-1000", "S-1200", "S-2200", "S-2300", "S-1010", "S-1210"]
 
@@ -51,7 +49,7 @@ class TestRelacoesChainProperties:
         # Filter out self-references
         pred = [p for p in predecessores if p != evento]
         dep = [d for d in dependentes if d != evento]
-        
+
         chain = RelacaoChain(evento=evento, predecessores=pred, dependentes=dep)
         result = _format_chain_compact(chain)
         assert isinstance(result, str)
@@ -219,7 +217,7 @@ class TestRelacaoChainProperties:
         # Filter out self-references
         pred = [p for p in predecessores if p != evento]
         dep = [d for d in dependentes if d != evento]
-        
+
         chain = RelacaoChain(evento=evento, predecessores=pred, dependentes=dep)
         assert chain.evento == evento
         assert chain.predecessores == pred

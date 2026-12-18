@@ -17,7 +17,7 @@ from fastmcp import FastMCP
 
 from especialista_esocial.core.repository import EsocialRepository
 from especialista_esocial.core.watcher import EsocialWatcher
-from especialista_esocial.infra.embeddings import EmbeddingService, get_embedding_service
+from especialista_esocial.infra.embeddings import get_embedding_service
 from especialista_esocial.infra.postgres import PostgresAdapter
 from especialista_esocial.infra.schema_cache import SchemaCache
 from especialista_esocial.tools import (

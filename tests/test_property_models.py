@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from pydantic import ValidationError as PydanticValidationError
 
 from especialista_esocial.models import (
     CampoXSD,
@@ -182,7 +183,7 @@ class TestModelImmutability:
     def test_evento_summary_frozen(self) -> None:
         """EventoSummary is immutable."""
         model = EventoSummary(codigo="S-1200", desc="Test", status="ativo")
-        with pytest.raises(Exception):  # ValidationError for frozen
+        with pytest.raises(PydanticValidationError):  # frozen model
             model.codigo = "S-1210"  # type: ignore
 
     def test_campo_xsd_frozen(self) -> None:
@@ -197,7 +198,7 @@ class TestModelImmutability:
             validacao="",
             valores=[],
         )
-        with pytest.raises(Exception):
+        with pytest.raises(PydanticValidationError):
             model.nome = "outro"  # type: ignore
 
     def test_regra_model_frozen(self) -> None:
@@ -209,5 +210,5 @@ class TestModelImmutability:
             campos=["campo1"],
             condicao=None,
         )
-        with pytest.raises(Exception):
+        with pytest.raises(PydanticValidationError):
             model.nome = "OUTRA_REGRA"  # type: ignore

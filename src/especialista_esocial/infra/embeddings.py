@@ -6,9 +6,9 @@ Cache em dois níveis: memória (LRU) + PostgreSQL (persistente).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
-from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import httpx
@@ -88,15 +88,13 @@ class EmbeddingCache:
             return
         key = self._hash(query)
         emb_str = "[" + ",".join(str(x) for x in embedding) + "]"
-        try:
+        with contextlib.suppress(Exception):  # Ignora erros de cache
             await self._db.execute(
                 """INSERT INTO embedding_cache (query_hash, embedding)
                    VALUES ($1, $2::vector)
                    ON CONFLICT (query_hash) DO NOTHING""",
                 (key, emb_str),
             )
-        except Exception:
-            pass  # Ignora erros de cache
 
     async def get(self, query: str) -> list[float] | None:
         """Busca em ambos caches (memória → PG)."""
@@ -133,7 +131,7 @@ class EmbeddingService:
 
     async def get_embedding(self, text: str, add_context: bool = True) -> list[float] | None:
         """Gera embedding para texto via Ollama API com cache.
-        
+
         Args:
             text: Texto para gerar embedding.
             add_context: Se True, adiciona prefixo "eSocial: " para melhor contextualização.

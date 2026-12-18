@@ -17,7 +17,6 @@ from especialista_esocial.tools.relacoes import (
     _format_get_full,
 )
 
-
 # --- Fixtures ---
 
 
