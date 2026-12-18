@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from especialista_esocial.core.repository import EsocialRepository
+from especialista_esocial.infra.embeddings import EMBEDDING_DIM
 from especialista_esocial.infra.postgres import PostgresAdapter
 
 # Skip all tests if testcontainers not available
@@ -317,8 +318,8 @@ class TestCaseInsensitiveQueries:
 
 
 def _vec(i: int) -> str:
-    """Vetor unitário de 384 dims com 1.0 na posição i (literal pgvector)."""
-    v = ["0"] * 384
+    """Vetor unitário de EMBEDDING_DIM dims com 1.0 na posição i (literal pgvector)."""
+    v = ["0"] * EMBEDDING_DIM
     v[i] = "1"
     return "[" + ",".join(v) + "]"
 
@@ -329,8 +330,6 @@ class TestRepositoryFullCoverage:
     @pytest.fixture
     async def full_repo(self, repo: EsocialRepository, adapter: PostgresAdapter) -> EsocialRepository:
         ex = adapter.execute
-        # schema.sql não tem tipos.embedding; scripts/generate_embeddings_ollama.py a adiciona
-        await ex("ALTER TABLE tipos ADD COLUMN IF NOT EXISTS embedding vector(384)")
         await ex(
             "INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas, embedding)"
             " VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)",
@@ -515,7 +514,7 @@ class TestRepositoryFullCoverage:
         }
         assert set(fts[0]) == {"tabela", "ref", "preview", "score"}
 
-        emb = [0.0] * 384
+        emb = [0.0] * EMBEDDING_DIM
         emb[0] = 1.0
         vec = await full_repo.busca_vetorial_multi(emb, 5)
         assert [(r["tabela"], r["ref"]) for r in vec] == [("eventos", "S-1000")]

@@ -1,4 +1,6 @@
 -- eSocial Knowledge - PostgreSQL Schema
+-- Embeddings: nomic-embed-text via Ollama, 768 dimensões
+-- (deve casar com EMBEDDING_DIM em src/especialista_esocial/infra/embeddings.py)
 -- Extensions
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -17,7 +19,7 @@ CREATE TABLE eventos (
         setweight(to_tsvector('portuguese', codigo), 'A') ||
         setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
     ) STORED,
-    embedding VECTOR(384)
+    embedding VECTOR(768)
 );
 
 CREATE INDEX idx_eventos_tsv ON eventos USING GIN(tsv);
@@ -39,7 +41,7 @@ CREATE TABLE campos_xsd (
         setweight(to_tsvector('portuguese', nome), 'A') ||
         setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
     ) STORED,
-    embedding VECTOR(384),
+    embedding VECTOR(768),
     UNIQUE(evento_codigo, nome, parent)
 );
 
@@ -59,7 +61,7 @@ CREATE TABLE regras (
         setweight(to_tsvector('portuguese', nome), 'A') ||
         setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
     ) STORED,
-    embedding VECTOR(384)
+    embedding VECTOR(768)
 );
 
 CREATE INDEX idx_regras_tsv ON regras USING GIN(tsv);
@@ -76,10 +78,11 @@ CREATE TABLE tabelas_dominio (
         setweight(to_tsvector('portuguese', nome), 'A') ||
         setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
     ) STORED,
-    embedding VECTOR(384)
+    embedding VECTOR(768)
 );
 
 CREATE INDEX idx_tabelas_tsv ON tabelas_dominio USING GIN(tsv);
+CREATE INDEX idx_tabelas_embedding ON tabelas_dominio USING hnsw(embedding vector_cosine_ops);
 
 -- Enumerações XSD
 CREATE TABLE enums (
@@ -92,10 +95,11 @@ CREATE TABLE enums (
         setweight(to_tsvector('portuguese', nome), 'A') ||
         setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
     ) STORED,
-    embedding VECTOR(384)
+    embedding VECTOR(768)
 );
 
 CREATE INDEX idx_enums_tsv ON enums USING GIN(tsv);
+CREATE INDEX idx_enums_embedding ON enums USING hnsw(embedding vector_cosine_ops);
 
 -- Tipos XSD
 CREATE TABLE tipos (
@@ -107,8 +111,11 @@ CREATE TABLE tipos (
     min_length INTEGER,
     max_length INTEGER,
     length INTEGER,
-    enumerations JSONB DEFAULT '[]'
+    enumerations JSONB DEFAULT '[]',
+    embedding VECTOR(768)
 );
+
+CREATE INDEX idx_tipos_embedding ON tipos USING hnsw(embedding vector_cosine_ops);
 
 -- MOS (Manual de Orientação)
 CREATE TABLE mos_secoes (
@@ -122,12 +129,19 @@ CREATE TABLE mos_secoes (
         setweight(to_tsvector('portuguese', heading), 'A') ||
         setweight(to_tsvector('portuguese', conteudo), 'B')
     ) STORED,
-    embedding VECTOR(384)
+    embedding VECTOR(768)
 );
 
 CREATE INDEX idx_mos_evento ON mos_secoes(evento_codigo);
 CREATE INDEX idx_mos_tsv ON mos_secoes USING GIN(tsv);
 CREATE INDEX idx_mos_embedding ON mos_secoes USING hnsw(embedding vector_cosine_ops);
+
+-- Cache persistente de embeddings de queries (infra/embeddings.py)
+CREATE TABLE embedding_cache (
+    query_hash TEXT PRIMARY KEY,
+    embedding VECTOR(768),
+    created_at TIMESTAMP DEFAULT NOW()
+);
 
 -- Notas Técnicas
 CREATE TABLE nts (
