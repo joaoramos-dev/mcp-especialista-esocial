@@ -19,10 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from testcontainers.community.postgres import PostgresContainer
 
 # Skip if testcontainers not available
-pytest.importorskip("testcontainers")
+PostgresContainer = pytest.importorskip("testcontainers.community.postgres").PostgresContainer
 
 
 def _docker_available() -> bool:
@@ -212,7 +211,11 @@ class MCPClient:
         })
         if "error" in response:
             raise RuntimeError(f"Tool error: {response['error']}")
-        return response.get("result", {}).get("content", [])
+        result = response.get("result", {})
+        # MCP spec: tool failures (incl. unknown tool) come back as isError results
+        if result.get("isError"):
+            raise RuntimeError(f"Tool error: {result.get('content')}")
+        return result.get("content", [])
 
     async def close(self) -> None:
         """Close connection."""
@@ -434,13 +437,11 @@ class TestToolValidation:
 
     @pytest.mark.asyncio
     async def test_eventos_invalid_mode(self, mcp_client: MCPClient) -> None:
-        """eventos() with invalid mode returns error message."""
-        result = await mcp_client.call_tool("eventos", {"mode": "invalid"})
+        """eventos() with invalid mode returns an isError result naming the param."""
+        with pytest.raises(RuntimeError) as exc_info:
+            await mcp_client.call_tool("eventos", {"mode": "invalid"})
 
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        # Should indicate invalid mode or show help
-        assert "mode" in content.lower() or "list" in content.lower() or "get" in content.lower()
+        assert "mode" in str(exc_info.value).lower()
 
     @pytest.mark.asyncio
     async def test_eventos_get_missing_evento(self, mcp_client: MCPClient) -> None:
@@ -473,11 +474,12 @@ class TestDetailLevels:
         result_compact = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-1200", "detail": "compact"})
         result_full = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-1200", "detail": "full"})
 
-        len_compact = len(result_compact[0].get("text", ""))
-        len_full = len(result_full[0].get("text", ""))
-
-        # Full should be larger or equal (more details)
-        assert len_full >= len_compact
+        # Compact is prose; full is the complete model as JSON
+        assert "S-1200" in result_compact[0]["text"]
+        data = json.loads(result_full[0]["text"])
+        assert data["codigo"] == "S-1200"
+        for field in ("desc", "status", "prerequisitos", "regras", "relacoes", "notas"):
+            assert field in data
 
 
 class TestErrorHandling:

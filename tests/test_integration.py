@@ -15,13 +15,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from testcontainers.community.postgres import PostgresContainer
 
 from especialista_esocial.core.repository import EsocialRepository
 from especialista_esocial.infra.postgres import PostgresAdapter
 
 # Skip all tests if testcontainers not available
-pytest.importorskip("testcontainers")
+PostgresContainer = pytest.importorskip("testcontainers.community.postgres").PostgresContainer
 
 # Check if Docker is available
 def _docker_available() -> bool:
@@ -42,19 +41,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Schema SQL path
-SCHEMA_PATH = Path(__file__).parent.parent / "schema-pg11.sql"
+SCHEMA_PATH = Path(__file__).parent.parent / "db" / "schema.sql"
 
 
 @pytest.fixture(scope="module")
 def postgres_container():
-    """Start PostgreSQL container for integration tests.
-
-    Uses postgres:11 for CI compatibility (no pgvector).
-    In production, use postgres:16 with pgvector extension.
-    """
-    # Use postgres:11 without pgvector for basic integration tests
+    """Start PostgreSQL 16 + pgvector, matching the production schema."""
     container = PostgresContainer(
-        image="postgres:11",
+        image="pgvector/pgvector:pg16",
         username="test",
         password="test",
         dbname="test_esocial",
@@ -78,13 +72,10 @@ async def adapter(database_url: str) -> PostgresAdapter:
     """Create adapter connected to test database."""
     adapter = await PostgresAdapter.create(database_url)
 
-    # Setup schema
-    if SCHEMA_PATH.exists():
-        schema_sql = SCHEMA_PATH.read_text()
-        # Remove vector-related parts for pg11
-        schema_sql = _strip_vector_parts(schema_sql)
-        async with adapter.pool.acquire() as conn:
-            await conn.execute(schema_sql)
+    # Fresh schema per test: isolation between empty-db and seeded tests
+    async with adapter.pool.acquire() as conn:
+        await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        await conn.execute(SCHEMA_PATH.read_text())
 
     yield adapter
     await adapter.close()
@@ -94,37 +85,6 @@ async def adapter(database_url: str) -> PostgresAdapter:
 async def repo(adapter: PostgresAdapter) -> EsocialRepository:
     """Create repository with adapter."""
     return EsocialRepository(adapter)
-
-
-def _strip_vector_parts(sql: str) -> str:
-    """Remove pgvector-specific parts from schema for pg11 compatibility."""
-    lines = []
-    skip_until_semicolon = False
-
-    for line in sql.split("\n"):
-        # Skip vector extension
-        if "CREATE EXTENSION" in line and "vector" in line:
-            continue
-        # Skip embedding columns
-        if "embedding VECTOR" in line:
-            continue
-        # Skip HNSW indexes
-        if "USING hnsw" in line or "USING ivfflat" in line:
-            skip_until_semicolon = True
-            continue
-        # Skip vector_cosine_ops
-        if "vector_cosine_ops" in line:
-            skip_until_semicolon = True
-            continue
-
-        if skip_until_semicolon:
-            if ";" in line:
-                skip_until_semicolon = False
-            continue
-
-        lines.append(line)
-
-    return "\n".join(lines)
 
 
 class TestAdapterIntegration:
@@ -199,10 +159,10 @@ class TestRepositoryWithData:
             "S-1200",
             "Remuneração do trabalhador vinculado ao RGPS",
             "Ativo S-1.3",
-            '["S-1000", "S-2200"]',
-            '["REGRA_VALIDA_CPF"]',
-            '{"predecessores": ["S-1000"]}',
-            '[]',
+            ["S-1000", "S-2200"],
+            ["REGRA_VALIDA_CPF"],
+            {"predecessores": ["S-1000"]},
+            [],
         ))
 
         # Insert test regra
@@ -213,8 +173,8 @@ class TestRepositoryWithData:
         """, (
             "REGRA_VALIDA_CPF",
             "Valida CPF do trabalhador",
-            '["S-1200", "S-2200"]',
-            '["cpfTrab"]',
+            ["S-1200", "S-2200"],
+            ["cpfTrab"],
             None,
         ))
 
@@ -226,8 +186,8 @@ class TestRepositoryWithData:
         """, (
             "Tabela-01",
             "Categorias de Trabalhadores",
-            '[{"codigo": "101", "descricao": "Empregado"}]',
-            '["S-1200", "S-2200"]',
+            [{"codigo": "101", "descricao": "Empregado"}],
+            ["S-1200", "S-2200"],
         ))
 
         return repo
@@ -295,7 +255,7 @@ class TestFTSIntegration:
             "S-1200",
             "Remuneração do trabalhador vinculado ao RGPS",
             "Ativo",
-            '[]', '[]', '{}', '[]',
+            [], [], {}, [],
         ))
 
         # Insert MOS content
@@ -314,19 +274,16 @@ class TestFTSIntegration:
         return repo
 
     @pytest.mark.asyncio
-    async def test_busca_fts_eventos(self, fts_repo: EsocialRepository, adapter: PostgresAdapter) -> None:
+    async def test_busca_fts_eventos(self, fts_repo: EsocialRepository) -> None:
         """FTS search finds eventos by description."""
-        results = await adapter.busca_fts("remuneração trabalhador", None, 10)
-        # Should find at least the evento we inserted
-        assert isinstance(results, list)
-        # Note: FTS results depend on tsvector being populated
+        results = await fts_repo.busca_fts_multi("remuneração trabalhador", 10)
+        assert any(r["tabela"] == "eventos" and r["ref"] == "S-1200" for r in results)
 
     @pytest.mark.asyncio
     async def test_busca_mos(self, fts_repo: EsocialRepository) -> None:
         """FTS search in MOS content."""
         results = await fts_repo.busca_mos("remuneração trabalhador")
-        # Should find the MOS section we inserted
-        assert isinstance(results, list)
+        assert any(r.evento_codigo == "S-1200" for r in results)
 
 
 class TestCaseInsensitiveQueries:
@@ -339,7 +296,7 @@ class TestCaseInsensitiveQueries:
             INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (codigo) DO NOTHING
-        """, ("S-2200", "Admissão", "Ativo", '[]', '[]', '{}', '[]'))
+        """, ("S-2200", "Admissão", "Ativo", [], [], {}, []))
         return repo
 
     @pytest.mark.asyncio
