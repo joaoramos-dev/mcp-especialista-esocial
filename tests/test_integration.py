@@ -12,6 +12,7 @@ automatically if Docker is not available.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -313,3 +314,219 @@ class TestCaseInsensitiveQueries:
         assert result2 is not None
         assert result3 is not None
         assert result1.codigo == result2.codigo == result3.codigo
+
+
+def _vec(i: int) -> str:
+    """Vetor unitário de 384 dims com 1.0 na posição i (literal pgvector)."""
+    v = ["0"] * 384
+    v[i] = "1"
+    return "[" + ",".join(v) + "]"
+
+
+class TestRepositoryFullCoverage:
+    """Caracterização de todos os métodos do repository (rede de segurança p/ refatoração)."""
+
+    @pytest.fixture
+    async def full_repo(self, repo: EsocialRepository, adapter: PostgresAdapter) -> EsocialRepository:
+        ex = adapter.execute
+        # schema.sql não tem tipos.embedding; scripts/generate_embeddings_ollama.py a adiciona
+        await ex("ALTER TABLE tipos ADD COLUMN IF NOT EXISTS embedding vector(384)")
+        await ex(
+            "INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas, embedding)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)",
+            ("S-1000", "Informações do Empregador", None, None, "REGRA_X", ["x"], [], _vec(0)),
+        )
+        await ex(
+            "INSERT INTO eventos (codigo, descricao, status) VALUES ($1, $2, $3)",
+            ("S-1200", "Remuneração do trabalhador", "Ativo"),
+        )
+        await ex(
+            "INSERT INTO eventos (codigo, descricao, status) VALUES ($1, $2, $3)",
+            ("S-2200", "Admissão do trabalhador", "Ativo"),
+        )
+        await ex(
+            "INSERT INTO campos_xsd (evento_codigo, nome, tipo, ocorrencia, obrigatorio, parent, descricao, validacao, valores)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            ("S-1200", "cpfTrab", "E", "1..1", True, "ideTrabalhador", "CPF do trabalhador", "Deve ser válido", [{"v": "1"}]),
+        )
+        await ex(
+            "INSERT INTO campos_xsd (evento_codigo, nome) VALUES ($1, $2)",
+            ("S-2200", "cpfTrab"),
+        )
+        await ex(
+            "INSERT INTO regras (nome, descricao, eventos, campos, condicao) VALUES ($1, $2, $3, $4, $5)",
+            ("REGRA_VALIDA_CPF", "Valida CPF", ["S-1200"], ["cpfTrab"], "cpf ok"),
+        )
+        await ex(
+            "INSERT INTO regras (nome, descricao, eventos) VALUES ($1, $2, $3)",
+            ("REGRA_VALIDA_CNPJ", None, ["s-2200"]),
+        )
+        await ex(
+            "INSERT INTO tabelas_dominio (nome, descricao, valores, eventos) VALUES ($1, $2, $3, $4)",
+            ("Tabela-01", "Categorias", [{"c": 1}, {"c": 2}], ["S-1200"]),
+        )
+        await ex(
+            "INSERT INTO enums (nome, descricao, fonte, valores) VALUES ($1, $2, $3, $4)",
+            ("tpInsc", "Tipo de inscrição", "tipos.xsd", [{"valor": "1"}]),
+        )
+        await ex(
+            "INSERT INTO tipos (nome, doc, base_type, pattern, min_length, max_length, length, enumerations)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            ("TS_cpfTrab", "CPF", "xs:string", r"\d{11}", 11, 11, 11, None),
+        )
+        await ex(
+            "INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem) VALUES ($1, $2, $3, $4, $5)",
+            ("S-1200", "Parte 1", "Conceito", "Remuneração devida ao trabalhador.", 2),
+        )
+        await ex(
+            "INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem) VALUES ($1, $2, $3, $4, $5)",
+            ("S-1200", None, "Abertura", "Introdução ao evento.", 1),
+        )
+        for origem, destino in [("S-1000", "S-2200"), ("S-2200", "S-1200")]:
+            await ex(
+                "INSERT INTO relacoes_eventos (evento_origem, evento_destino, tipo) VALUES ($1, $2, 'predecessor')",
+                (origem, destino),
+            )
+        await ex(
+            "INSERT INTO nts (nome, titulo, data_publicacao, conteudo) VALUES ($1, $2, $3, $4)",
+            ("NT-01-2024", "Ajustes de remuneração", date(2024, 3, 1), {"secoes": ["a"]}),
+        )
+        await ex("INSERT INTO nts (nome) VALUES ($1)", ("NT-02-2024",))
+        await ex(
+            "INSERT INTO versoes (versao, data_vigencia, changelog) VALUES ($1, $2, $3)",
+            ("S-1.2", date(2024, 1, 1), None),
+        )
+        await ex(
+            "INSERT INTO versoes (versao, data_vigencia, changelog) VALUES ($1, $2, $3)",
+            ("S-1.3", date(2025, 4, 1), {"novos": ["infoRetif"]}),
+        )
+        return repo
+
+    async def test_eventos(self, full_repo: EsocialRepository) -> None:
+        evt = await full_repo.get_evento("s-1000")
+        assert evt.model_dump() == {
+            "codigo": "S-1000",
+            "desc": "Informações do Empregador",
+            "status": "",
+            "prerequisitos": [],
+            "regras": ["REGRA_X"],
+            "relacoes": {},
+            "notas": [],
+        }
+        assert [e.codigo for e in await full_repo.list_eventos()] == ["S-1000", "S-1200", "S-2200"]
+        assert (await full_repo.list_eventos())[0].status == ""
+        assert await full_repo.get_eventos_similares("1200") == ["S-1200"]
+
+    async def test_xsd(self, full_repo: EsocialRepository) -> None:
+        campos = await full_repo.get_xsd_campos("s-1200")
+        assert [c.model_dump() for c in campos] == [{
+            "nome": "cpfTrab", "tipo": "E", "ocorrencia": "1..1", "obrig": "Sim",
+            "parent": "ideTrabalhador", "desc": "CPF do trabalhador",
+            "validacao": "Deve ser válido", "valores": [{"v": "1"}],
+        }]
+        found = await full_repo.busca_campo("cpf")
+        assert [ev for ev, _ in found] == ["S-1200", "S-2200"]
+        assert found[1][1].model_dump() == {
+            "nome": "cpfTrab", "tipo": "E", "ocorrencia": "1..1", "obrig": "Não",
+            "parent": "", "desc": "", "validacao": "", "valores": [],
+        }
+
+    async def test_regras(self, full_repo: EsocialRepository) -> None:
+        r = await full_repo.get_regra("regra_valida_cpf")
+        assert r.model_dump() == {
+            "nome": "REGRA_VALIDA_CPF", "desc": "Valida CPF", "eventos": ["S-1200"],
+            "campos": ["cpfTrab"], "condicao": "cpf ok",
+        }
+        assert [(s.nome, s.desc) for s in await full_repo.list_regras()] == [
+            ("REGRA_VALIDA_CNPJ", ""), ("REGRA_VALIDA_CPF", "Valida CPF"),
+        ]
+        by_evt = await full_repo.get_regras_by_evento("S-2200")
+        assert [x.model_dump() for x in by_evt] == [{
+            "nome": "REGRA_VALIDA_CNPJ", "desc": "", "eventos": ["s-2200"], "campos": [], "condicao": None,
+        }]
+        assert set(await full_repo.get_regras_similares("REGRA_VALIDA")) == {"REGRA_VALIDA_CPF", "REGRA_VALIDA_CNPJ"}
+        assert await full_repo.get_regra("NOPE") is None
+
+    async def test_tabelas(self, full_repo: EsocialRepository) -> None:
+        t = await full_repo.get_tabela("tabela-01")
+        assert t.model_dump() == {
+            "nome": "Tabela-01", "desc": "Categorias", "valores": [{"c": 1}, {"c": 2}], "eventos": ["S-1200"],
+        }
+        summaries = [s.model_dump() for s in await full_repo.list_tabelas()]
+        assert summaries == [{"nome": "Tabela-01", "desc": "Categorias", "count_valores": 2}]
+        assert [s.model_dump() for s in await full_repo.get_tabelas_by_evento("s-1200")] == summaries
+        assert await full_repo.get_tabelas_by_evento("S-2200") == []
+        assert await full_repo.get_tabelas_similares("Tabela") == ["Tabela-01"]
+
+    async def test_enums(self, full_repo: EsocialRepository) -> None:
+        expected = {"nome": "tpInsc", "desc": "Tipo de inscrição", "fonte": "tipos.xsd", "valores": [{"valor": "1"}]}
+        assert (await full_repo.get_enum("TPINSC")).model_dump() == expected
+        assert (await full_repo.get_enum_by_campo("insc")).model_dump() == expected
+        assert [e.model_dump() for e in await full_repo.list_enums()] == [{"nome": "tpInsc", "desc": "Tipo de inscrição"}]
+        assert await full_repo.get_enums_similares("tpIns") == ["tpInsc"]
+
+    async def test_tipos(self, full_repo: EsocialRepository) -> None:
+        assert (await full_repo.get_tipo("ts_cpftrab")).model_dump() == {
+            "nome": "TS_cpfTrab", "doc": "CPF", "base_type": "xs:string", "pattern": r"\d{11}",
+            "min_length": 11, "max_length": 11, "length": 11, "enumerations": [],
+        }
+        assert [t.model_dump() for t in await full_repo.list_tipos()] == [{"nome": "TS_cpfTrab", "base_type": "xs:string"}]
+        assert await full_repo.get_tipos_similares("cpfTrab") == ["TS_cpfTrab"]
+
+    async def test_mos(self, full_repo: EsocialRepository) -> None:
+        secoes = await full_repo.get_mos("s-1200")
+        assert [(s.heading, s.parte, s.ordem) for s in secoes] == [("Abertura", None, 1), ("Conceito", "Parte 1", 2)]
+        found = await full_repo.busca_mos("remuneração")
+        assert [s.heading for s in found] == ["Conceito"]
+
+    async def test_relacoes(self, full_repo: EsocialRepository) -> None:
+        rels = await full_repo.get_relacoes("S-2200")
+        assert {(r.evento_origem, r.evento_destino, r.tipo) for r in rels} == {
+            ("S-1000", "S-2200", "predecessor"), ("S-2200", "S-1200", "predecessor"),
+        }
+        chain = await full_repo.get_relacoes_chain("s-1200")
+        assert chain.model_dump() == {"evento": "S-1200", "predecessores": ["S-1000", "S-2200"], "dependentes": []}
+        chain = await full_repo.get_relacoes_chain("S-1000")
+        assert chain.dependentes == ["S-1200", "S-2200"]
+
+    async def test_nts(self, full_repo: EsocialRepository) -> None:
+        nt = await full_repo.get_nt("nt-01-2024")
+        assert nt.model_dump() == {
+            "nome": "NT-01-2024", "titulo": "Ajustes de remuneração",
+            "data_publicacao": date(2024, 3, 1), "conteudo": {"secoes": ["a"]},
+        }
+        assert [n.nome for n in await full_repo.list_nts()] == ["NT-01-2024", "NT-02-2024"]
+        assert [n.nome for n in await full_repo.busca_nts("remuneração")] == ["NT-01-2024"]
+        assert set(await full_repo.get_nts_similares("NT-0")) == {"NT-01-2024", "NT-02-2024"}
+
+    async def test_versoes(self, full_repo: EsocialRepository) -> None:
+        atual = await full_repo.get_versao_atual()
+        assert atual.model_dump() == {
+            "versao": "S-1.3", "data_vigencia": date(2025, 4, 1), "changelog": {"novos": ["infoRetif"]},
+        }
+        assert [v.versao for v in await full_repo.list_versoes()] == ["S-1.3", "S-1.2"]
+        assert await full_repo.get_diff_versoes("S-1.2", "s-1.3") == {"novos": ["infoRetif"]}
+        assert await full_repo.get_diff_versoes("S-1.3", "S-1.2") is None
+
+    async def test_busca(self, full_repo: EsocialRepository) -> None:
+        fts = await full_repo.busca_fts_multi("remuneração", 10)
+        assert {(r["tabela"], r["ref"]) for r in fts} == {
+            ("eventos", "S-1200"), ("mos", "S-1200 - Conceito"),
+        }
+        assert set(fts[0]) == {"tabela", "ref", "preview", "score"}
+
+        emb = [0.0] * 384
+        emb[0] = 1.0
+        vec = await full_repo.busca_vetorial_multi(emb, 5)
+        assert [(r["tabela"], r["ref"]) for r in vec] == [("eventos", "S-1000")]
+        assert vec[0]["score"] == pytest.approx(1.0)
+
+        hib = await full_repo.busca_hibrida_v2("remuneração", emb, 10)
+        assert {(r["tabela"], r["ref"]) for r in hib} == {
+            ("eventos", "S-1200"), ("mos", "S-1200 - Conceito"), ("eventos", "S-1000"),
+        }
+        assert all(r["score"] == r["rrf_score"] for r in hib)
+        assert len(await full_repo.busca_hibrida_v2("remuneração", None, 1)) == 1
+
+    async def test_sumario(self, full_repo: EsocialRepository) -> None:
+        assert await full_repo.get_sumario() == {"eventos": 3, "regras": 2, "tabelas": 1, "enums": 1, "tipos": 1}
