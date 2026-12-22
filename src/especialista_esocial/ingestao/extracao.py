@@ -195,7 +195,10 @@ def _pdf(conteudo: bytes) -> Extraido:
 def _nome_zip(info: zipfile.ZipInfo) -> str:
     if info.flag_bits & 0x800:  # nome já em UTF-8
         return info.filename
-    bruto = info.filename.encode("cp437")
+    try:
+        bruto = info.filename.encode("cp437")
+    except UnicodeEncodeError:  # nome veio do campo extra Unicode do ZIP: já está decodificado
+        return info.filename
     for enc in ("utf-8", "cp850"):
         try:
             return bruto.decode(enc)

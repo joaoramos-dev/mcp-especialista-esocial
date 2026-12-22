@@ -214,3 +214,22 @@ class TestHttpFetcher:
 def test_texto_com_nul_e_limpo():
     r = extrair(f"{B}/a.txt", "", b"antes\x00depois")
     assert r.secoes[0].texto == "antesdepois"
+
+
+def test_zip_com_nome_unicode_no_campo_extra():
+    """Visto no gov.br: nome sem a flag UTF-8, mas com o campo extra Unicode Path (0x7075)."""
+    import io
+    import struct
+    import zipfile
+    import zlib
+
+    nome = "esocial-nde-versão.pdf"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        info = zipfile.ZipInfo("esocial-nde-vers?o.pdf")
+        utf8 = nome.encode("utf-8")
+        info.extra = struct.pack("<HHBI", 0x7075, 5 + len(utf8), 1, zlib.crc32(b"esocial-nde-vers?o.pdf")) + utf8
+        z.writestr(info, b"%PDF")
+    r = extrair(f"{B}/a.zip", "", buf.getvalue())
+    assert r.status == "ok"
+    assert [n for n, _ in r.filhos] == [nome]
