@@ -6,14 +6,73 @@ Só lê. Quem escreve é `especialista_esocial.ingestao`.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
 import asyncpg
 
+from especialista_esocial.infra.embeddings import Embedder, ErroEmbedding, vetor_sql
+
+logger = logging.getLogger(__name__)
+
 TRECHOS_POR_PARTE = 25
 MAX_RESULTADOS = 30
+CANDIDATOS = 60  # por lista (textual e vetorial), antes da fusão
+RRF_K = 60
+# A busca vetorial sempre devolve "os mais próximos", mesmo sem relação com a consulta.
+# Candidatos além desta distância de cosseno (0 = idêntico, 2 = oposto) são descartados.
+# Valor inicial para nomic-embed-text, a calibrar com consultas reais (BUSCA_DISTANCIA_MAXIMA).
+DISTANCIA_MAXIMA = float(os.environ.get("BUSCA_DISTANCIA_MAXIMA", "0.5"))
+
+# Filtros comuns às duas buscas: versão vigente, tipo, evento citado e situação da fonte.
+# $2 tipo_doc, $3 evento, $4 incluir_retirados
+_FILTROS = """
+    JOIN documentos_versao v ON v.id = t.versao_id AND v.vigente
+    JOIN fontes f ON f.id = v.fonte_id
+    WHERE ($2::text IS NULL OR f.tipo_doc = $2)
+      AND ($3::text IS NULL OR t.secao ILIKE '%' || $3 || '%' OR t.texto ILIKE '%' || $3 || '%')
+      AND ($4 OR f.status = 'ativo')
+"""
+
+_TEXTUAL_SQL = f"""
+    SELECT t.conteudo_md5
+    FROM trechos t {_FILTROS}
+      AND t.tsv @@ websearch_to_tsquery('portuguese', $1)
+    GROUP BY t.conteudo_md5
+    ORDER BY MAX(ts_rank_cd(t.tsv, websearch_to_tsquery('portuguese', $1))) DESC
+    LIMIT $5
+"""
+
+# $1 aqui é o vetor da consulta; cópias são agrupadas em Python, por isso a folga no LIMIT
+_VETORIAL_SQL = f"""
+    SELECT t.conteudo_md5
+    FROM trechos t {_FILTROS}
+      AND t.embedding IS NOT NULL
+      AND t.embedding <=> $1::vector <= $6
+    ORDER BY t.embedding <=> $1::vector
+    LIMIT $5
+"""
+
+# Detalhes dos trechos escolhidos: uma cópia por conteúdo (a de URL mais recente em ordem
+# alfabética, que nos ZIPs datados é a mais nova) e quantas cópias existem.
+_DETALHES_SQL = f"""
+    WITH copias AS (
+        SELECT t.conteudo_md5, t.secao, t.texto, f.id, COALESCE(f.titulo, f.url) AS titulo, f.url,
+               f.tipo_doc, COUNT(*) OVER (PARTITION BY t.conteudo_md5) AS copias
+        FROM trechos t {_FILTROS}
+          AND t.conteudo_md5 = ANY($5::text[])
+    ),
+    escolhidas AS (
+        SELECT DISTINCT ON (conteudo_md5) * FROM copias ORDER BY conteudo_md5, url DESC
+    )
+    SELECT e.*, ts_headline('portuguese', e.texto, websearch_to_tsquery('portuguese', $1),
+               'StartSel=«, StopSel=», MaxWords=45, MinWords=20, MaxFragments=2, FragmentDelimiter= … ')
+               AS trecho
+    FROM escolhidas e
+"""
 
 _CODIGO_EVENTO = re.compile(r"^S-?\d{4}$", re.IGNORECASE)
 
@@ -28,6 +87,13 @@ class Achado:
     trecho: str  # com os termos encontrados entre «»
     relevancia: float
     copias: int = 1  # documentos com este mesmo trecho (arquivos repetidos em ZIPs)
+
+
+@dataclass
+class Busca:
+    achados: list[Achado]
+    modo: str  # "hibrida" | "textual"
+    aviso: str | None = None  # por que a parte semântica ficou de fora
 
 
 @dataclass(frozen=True)
@@ -82,6 +148,7 @@ class Status:
     versoes: int
     trechos: int
     sem_texto: int
+    com_embedding: int = 0
 
 
 def _normalizar_evento(evento: str) -> str:
@@ -89,6 +156,15 @@ def _normalizar_evento(evento: str) -> str:
     if _CODIGO_EVENTO.match(e) and "-" not in e:
         e = f"S-{e[1:]}"
     return e
+
+
+def rrf(listas: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
+    """Reciprocal Rank Fusion: soma 1/(k + posição) de cada lista; maior primeiro."""
+    pontos: dict[str, float] = {}
+    for lista in listas:
+        for posicao, chave in enumerate(lista, start=1):
+            pontos[chave] = pontos.get(chave, 0.0) + 1.0 / (k + posicao)
+    return sorted(pontos.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
 def _sem_sobreposicao(anterior: str, atual: str, maximo: int = 400) -> str:
@@ -100,8 +176,28 @@ def _sem_sobreposicao(anterior: str, atual: str, maximo: int = 400) -> str:
 
 
 class BaseDocumentos:
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(
+        self,
+        pool: asyncpg.Pool,
+        embedder: Embedder | None = None,
+        distancia_maxima: float = DISTANCIA_MAXIMA,
+    ) -> None:
         self.pool = pool
+        self.embedder = embedder
+        self.distancia_maxima = distancia_maxima
+
+    async def _vetorial(self, vetor: list[float], filtros: tuple) -> list[str]:
+        async with self.pool.acquire() as conn, conn.transaction():
+            # HNSW com filtro: continua varrendo o índice até achar candidatos que passem no WHERE
+            await conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+            await conn.execute("SET LOCAL hnsw.ef_search = 200")
+            rows = await conn.fetch(
+                _VETORIAL_SQL, vetor_sql(vetor), *filtros, CANDIDATOS * 3, self.distancia_maxima
+            )
+        vistos: dict[str, None] = {}
+        for r in rows:
+            vistos.setdefault(r["conteudo_md5"])
+        return list(vistos)[:CANDIDATOS]
 
     async def buscar(
         self,
@@ -110,46 +206,37 @@ class BaseDocumentos:
         evento: str | None = None,
         incluir_retirados: bool = False,
         limite: int = 10,
-    ) -> list[Achado]:
-        """Busca textual (português) nos trechos das versões vigentes."""
+    ) -> Busca:
+        """Busca híbrida nos trechos das versões vigentes: textual (português) + semântica, fundidas por RRF.
+
+        Sem embedder, sem embeddings na base ou com o Ollama fora do ar, a busca é só textual.
+        Trechos idênticos (o mesmo arquivo em vários ZIPs) aparecem uma vez, com a contagem de cópias.
+        """
         limite = max(1, min(limite, MAX_RESULTADOS))
-        evento_norm = _normalizar_evento(evento) if evento else None
-        # O mesmo arquivo aparece em vários lugares (ex.: tipos.xsd em cada ZIP datado de XSDs):
-        # trechos de texto idêntico viram um só resultado,
-        # mostrando a cópia de URL mais recente em ordem alfabética (ZIPs datados) e o total de cópias.
-        rows = await self.pool.fetch(
-            """
-            WITH q AS (SELECT websearch_to_tsquery('portuguese', $1) AS q),
-            achados AS (
-                SELECT f.id, COALESCE(f.titulo, f.url) AS titulo, f.url, f.tipo_doc, t.secao, t.texto,
-                       v.sha256, t.ordem, ts_rank_cd(t.tsv, q.q) AS relevancia,
-                       COUNT(*) OVER (PARTITION BY md5(t.texto)) AS copias,
-                       ROW_NUMBER() OVER (PARTITION BY md5(t.texto) ORDER BY f.url DESC) AS n
-                FROM trechos t
-                JOIN documentos_versao v ON v.id = t.versao_id AND v.vigente
-                JOIN fontes f ON f.id = v.fonte_id
-                CROSS JOIN q
-                WHERE t.tsv @@ q.q
-                  AND ($2::text IS NULL OR f.tipo_doc = $2)
-                  AND ($3::text IS NULL OR t.secao ILIKE '%' || $3 || '%' OR t.texto ILIKE '%' || $3 || '%')
-                  AND ($4 OR f.status = 'ativo')
-            )
-            SELECT a.id, a.titulo, a.url, a.tipo_doc, a.secao, a.relevancia, a.copias,
-                   ts_headline('portuguese', a.texto, q.q,
-                       'StartSel=«, StopSel=», MaxWords=45, MinWords=20, MaxFragments=2, FragmentDelimiter= … ')
-                       AS trecho
-            FROM achados a CROSS JOIN q
-            WHERE a.n = 1
-            ORDER BY a.relevancia DESC, a.id, a.ordem
-            LIMIT $5
-            """,
-            consulta,
-            tipo_doc,
-            evento_norm,
-            incluir_retirados,
-            limite,
-        )
-        return [
+        filtros = (tipo_doc, _normalizar_evento(evento) if evento else None, incluir_retirados)
+
+        textual = [r["conteudo_md5"] for r in await self.pool.fetch(_TEXTUAL_SQL, consulta, *filtros, CANDIDATOS)]
+
+        vetorial: list[str] = []
+        aviso = None
+        if self.embedder is None:
+            aviso = "busca semântica não configurada"
+        else:
+            try:
+                vetorial = await self._vetorial(await self.embedder.consulta(consulta), filtros)
+            except ErroEmbedding as e:
+                logger.warning("Busca semântica indisponível: %s", e)
+                aviso = "serviço de embeddings indisponível"
+            if not vetorial and aviso is None:
+                aviso = "a base ainda não tem embeddings"
+        modo = "hibrida" if vetorial else "textual"
+
+        ranking = rrf([textual, vetorial] if vetorial else [textual])[:limite]
+        if not ranking:
+            return Busca([], modo, aviso)
+        chaves = [c for c, _ in ranking]
+        rows = {r["conteudo_md5"]: r for r in await self.pool.fetch(_DETALHES_SQL, consulta, *filtros, chaves)}
+        achados = [
             Achado(
                 fonte_id=r["id"],
                 titulo=r["titulo"],
@@ -157,11 +244,13 @@ class BaseDocumentos:
                 tipo_doc=r["tipo_doc"],
                 secao=r["secao"],
                 trecho=" ".join(r["trecho"].split()),
-                relevancia=float(r["relevancia"]),
+                relevancia=pontos,
                 copias=r["copias"],
             )
-            for r in rows
+            for chave, pontos in ranking
+            if (r := rows.get(chave))
         ]
+        return Busca(achados, modo, aviso)
 
     async def tipos_doc(self) -> list[str]:
         rows = await self.pool.fetch("SELECT DISTINCT tipo_doc FROM fontes ORDER BY tipo_doc")
@@ -296,6 +385,7 @@ class BaseDocumentos:
               (SELECT COUNT(*) FROM fontes WHERE status = 'retirado') AS retirados,
               (SELECT COUNT(*) FROM documentos_versao) AS versoes,
               (SELECT COUNT(*) FROM trechos) AS trechos,
+              (SELECT COUNT(*) FROM trechos WHERE embedding IS NOT NULL) AS com_embedding,
               (SELECT COUNT(*) FROM documentos_versao WHERE vigente AND status_extracao <> 'ok') AS sem_texto
             """
         )
@@ -306,4 +396,5 @@ class BaseDocumentos:
             versoes=contagens["versoes"],
             trechos=contagens["trechos"],
             sem_texto=contagens["sem_texto"],
+            com_embedding=contagens["com_embedding"],
         )

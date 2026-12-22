@@ -16,6 +16,7 @@ from fastmcp import FastMCP
 
 from especialista_esocial.core.documentos import BaseDocumentos
 from especialista_esocial.core.repository import EsocialRepository
+from especialista_esocial.infra.embeddings import OllamaEmbedder
 from especialista_esocial.infra.postgres import PostgresAdapter
 from especialista_esocial.infra.schema_cache import SchemaCache
 from especialista_esocial.tools import (
@@ -58,13 +59,15 @@ async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     logger.info("Conectando ao PostgreSQL...")
     adapter = await PostgresAdapter.create(dsn)
     repo = EsocialRepository(adapter)
-    base = BaseDocumentos(adapter.pool)
+    embedder = OllamaEmbedder()  # OLLAMA_HOST; fora do ar, buscar() segue só textual
+    base = BaseDocumentos(adapter.pool, embedder)
     schema_cache = SchemaCache(xsd_dir)
     logger.info("eSocial MCP pronto")
 
     try:
         yield {"repo": repo, "base": base, "schema_cache": schema_cache}
     finally:
+        await embedder.close()
         await adapter.close()
         logger.info("Conexão encerrada")
 

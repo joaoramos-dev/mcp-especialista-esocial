@@ -294,7 +294,7 @@ async def test_buscar_agrupa_trechos_identicos_de_copias(pool):
             i,
         )
 
-    achados = await BaseDocumentos(pool).buscar("indRetif")
+    achados = (await BaseDocumentos(pool).buscar("indRetif")).achados
     assert len(achados) == 1
     assert achados[0].copias == 2
     assert "2027-01-18" in achados[0].url  # a cópia mais recente

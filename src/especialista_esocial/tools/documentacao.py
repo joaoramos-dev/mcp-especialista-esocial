@@ -97,6 +97,9 @@ def _formatar_status(st: Status) -> str:
     total = sum(st.por_tipo.values())
     linhas.append("")
     linhas.append(f"Documentos ativos: {total} | retirados: {st.retirados} | versões: {st.versoes} | trechos: {st.trechos}")
+    if st.trechos:
+        pct = 100 * st.com_embedding / st.trechos
+        linhas.append(f"Busca semântica: {st.com_embedding} de {st.trechos} trechos com embedding ({pct:.0f}%)")
     if st.sem_texto:
         linhas.append(f"Documentos sem texto extraído (escaneados ou formato não suportado): {st.sem_texto}")
     if st.por_tipo:
@@ -119,7 +122,7 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
         incluir_retirados: Annotated[bool, Field(description="Inclui documentos que saíram do site")] = False,
         limite: Annotated[int, Field(ge=1, le=30)] = 10,
     ) -> str:
-        """Busca em toda a documentação do eSocial capturada do gov.br (manuais, MOS, notas técnicas,
+        """Busca (textual + semântica) em toda a documentação do eSocial capturada do gov.br (manuais, MOS, notas técnicas,
         notas orientativas, leiautes, XSDs, WSDLs, perguntas frequentes e páginas do site).
 
         Devolve trechos com o documento de origem. Use documento(id) para ler o documento ou a seção inteira.
@@ -128,12 +131,14 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
         if not consulta:
             raise ToolError("Informe a consulta.")
         base = get_base()
-        achados = await base.buscar(consulta, tipo_doc, evento, incluir_retirados, limite)
+        busca = await base.buscar(consulta, tipo_doc, evento, incluir_retirados, limite)
+        achados = busca.achados
+        rodape = "" if busca.modo == "hibrida" else f"\n(Busca só textual: {busca.aviso}.)"
         if not achados:
             dica = ""
             if tipo_doc and tipo_doc not in await base.tipos_doc():
                 dica = f" O tipo '{tipo_doc}' não existe na base; veja status_base()."
-            return f"Nada encontrado para '{consulta}'.{dica} Tente termos mais gerais ou sem filtros."
+            return f"Nada encontrado para '{consulta}'.{dica} Tente termos mais gerais ou sem filtros.{rodape}"
         linhas = [f"{len(achados)} trechos para '{consulta}':"]
         for a in achados:
             linhas.append("")
@@ -146,7 +151,7 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
                 linhas.append(f"  (o mesmo trecho está em mais {a.copias - 1} documentos)")
         linhas.append("")
         linhas.append("→ documento(id=<n>, secao='<título>') para ler a seção inteira")
-        return "\n".join(linhas)
+        return "\n".join(linhas) + rodape
 
     @server.tool(annotations={"readOnlyHint": True})
     async def documento(

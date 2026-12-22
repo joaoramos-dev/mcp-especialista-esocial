@@ -117,13 +117,6 @@ CREATE TABLE tipos (
 
 CREATE INDEX idx_tipos_embedding ON tipos USING hnsw(embedding vector_cosine_ops);
 
--- Cache persistente de embeddings de queries (infra/embeddings.py)
-CREATE TABLE embedding_cache (
-    query_hash TEXT PRIMARY KEY,
-    embedding VECTOR(768),
-    created_at TIMESTAMP DEFAULT NOW()
-);
-
 -- Relações entre eventos
 CREATE TABLE relacoes_eventos (
     id SERIAL PRIMARY KEY,
@@ -194,6 +187,9 @@ CREATE TABLE trechos (
         setweight(to_tsvector('portuguese', secao), 'A') ||
         setweight(to_tsvector('portuguese', texto), 'B')
     ) STORED,
+    -- identidade do conteúdo do trecho: cópias idênticas (o mesmo XSD em vários ZIPs)
+    -- compartilham embedding e aparecem uma vez só na busca
+    conteudo_md5 TEXT GENERATED ALWAYS AS (md5(secao || E'\n' || texto)) STORED,
     embedding VECTOR(768),
     UNIQUE (versao_id, ordem)
 );
@@ -201,6 +197,8 @@ CREATE TABLE trechos (
 CREATE INDEX idx_trechos_versao ON trechos(versao_id);
 CREATE INDEX idx_trechos_tsv ON trechos USING GIN(tsv);
 CREATE INDEX idx_trechos_embedding ON trechos USING hnsw(embedding vector_cosine_ops);
+CREATE INDEX idx_trechos_conteudo ON trechos(conteudo_md5);
+CREATE INDEX idx_trechos_sem_embedding ON trechos(conteudo_md5) WHERE embedding IS NULL;
 
 -- Relatório de cada varredura (Q10)
 CREATE TABLE varreduras (

@@ -1,6 +1,6 @@
 # Arquitetura — MCP Especialista eSocial
 
-> Status: **F1 implementada** (varredura, camada genérica e tools `buscar`, `documento`, `status_base`). F2–F5 pendentes.
+> Status: **F1 e F2 implementadas** (varredura, camada genérica, tools `buscar`, `documento`, `status_base` e busca híbrida). F3–F5 pendentes.
 > Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
 > referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
 
@@ -77,6 +77,19 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
   falhas passar de 10% ou se o limite de URLs for atingido, a varredura não retira nada e registra o motivo.
 - Itens de ZIP têm URL `<url do zip>!/<caminho interno>`. ZIP inalterado mantém os itens sem reprocessar.
 - A data "Publicado em"/"Atualizado em" da página `/view` só é buscada quando o arquivo tem versão nova.
+
+**Decisões de implementação da F2:**
+
+- Embeddings são um passo separado, depois da varredura, e retomável: trata só trechos sem embedding.
+  Ollama fora do ar não falha a varredura; a busca segue textual e os embeddings saem na próxima execução.
+- Cada texto distinto (`trechos.conteudo_md5`) vai ao modelo uma vez. Cópias idênticas (o mesmo XSD em dezenas
+  de ZIPs) recebem o mesmo vetor; na base real, cerca de 289 mil trechos são 137 mil textos distintos.
+- Prefixos do nomic-embed-text: `search_document:` na indexação, `search_query:` na consulta.
+- `buscar` funde duas listas de 60 candidatos (textual e vetorial) por RRF (k = 60), já agrupadas por conteúdo.
+  Candidatos vetoriais com distância de cosseno acima de 0,5 são descartados (`BUSCA_DISTANCIA_MAXIMA`), para a
+  busca não completar o resultado com trechos sem relação. O valor deve ser calibrado com consultas reais.
+- Filtros (tipo, evento, retirados) valem nas duas listas; o HNSW usa `iterative_scan` para não perder candidatos filtrados.
+- Sem embedder, sem embeddings na base ou com o Ollama fora do ar, `buscar` responde só pela textual e diz isso no resultado.
 
 ### Dados
 

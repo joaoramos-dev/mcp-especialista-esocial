@@ -3,8 +3,8 @@
 Servidor MCP que torna consultável por IA **toda a documentação oficial do eSocial** publicada no gov.br:
 leiautes, Manual de Orientação (MOS), notas técnicas, notas orientativas, XSDs, WSDLs, manuais e páginas do site.
 
-> **Status: em desenvolvimento.** A fase F1 (varredura do gov.br + busca textual) está pronta.
-> Busca semântica, extratores estruturados e histórico de mudanças vêm nas próximas fases.
+> **Status: em desenvolvimento.** F1 (varredura do gov.br + busca textual) e F2 (busca semântica híbrida) estão prontas.
+> Extratores estruturados (XSD, leiaute) e histórico de mudanças vêm nas próximas fases.
 > O desenho completo está em [`docs/arquitetura.md`](docs/arquitetura.md).
 
 ## Como funciona
@@ -38,11 +38,21 @@ docker compose up -d
 cp .env.example .env   # ajuste DATABASE_URL para postgresql://esocial:esocial@localhost:5434/esocial_knowledge
 ```
 
-Popular a base (a primeira varredura leva algum tempo: 1 requisição por segundo):
+Baixar o modelo de embeddings (uma vez):
+
+```bash
+docker compose exec ollama ollama pull nomic-embed-text
+```
+
+Popular a base. A primeira varredura leva cerca de 1 hora (1 requisição por segundo); em seguida
+o mesmo comando gera os embeddings da busca semântica:
 
 ```bash
 uv run python -m especialista_esocial.ingestao -v
 ```
+
+Sem Ollama, a varredura funciona e a busca fica só textual. Para gerar só os embeddings pendentes:
+`--so-embeddings`; para pular essa etapa: `--sem-embeddings`.
 
 Subir o servidor MCP (STDIO):
 
@@ -58,7 +68,10 @@ Configuração no cliente MCP (ex.: Claude Desktop):
     "especialista-esocial": {
       "command": "uv",
       "args": ["run", "--directory", "/caminho/para/mcp-especialista-esocial", "python", "-m", "especialista_esocial"],
-      "env": { "DATABASE_URL": "postgresql://esocial:esocial@localhost:5434/esocial_knowledge" }
+      "env": {
+        "DATABASE_URL": "postgresql://esocial:esocial@localhost:5434/esocial_knowledge",
+        "OLLAMA_HOST": "http://localhost:11434"
+      }
     }
   }
 }
@@ -68,7 +81,7 @@ Configuração no cliente MCP (ex.: Claude Desktop):
 
 | Tool | Para quê |
 |---|---|
-| `buscar(consulta, tipo_doc?, evento?)` | Busca em toda a documentação capturada; devolve trechos com o documento de origem |
+| `buscar(consulta, tipo_doc?, evento?)` | Busca híbrida (textual + semântica) em toda a documentação capturada; devolve trechos com o documento de origem |
 | `documento(id, secao?, parte?, versao?)` | Lê um documento: metadados, versões, itens (se for ZIP) e texto |
 | `status_base()` | Última varredura (novos, alterados, retirados, falhas) e documentos por tipo |
 
