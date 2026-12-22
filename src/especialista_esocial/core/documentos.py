@@ -27,6 +27,7 @@ class Achado:
     secao: str
     trecho: str  # com os termos encontrados entre «»
     relevancia: float
+    copias: int = 1  # documentos com este mesmo trecho (arquivos repetidos em ZIPs)
 
 
 @dataclass(frozen=True)
@@ -113,23 +114,33 @@ class BaseDocumentos:
         """Busca textual (português) nos trechos das versões vigentes."""
         limite = max(1, min(limite, MAX_RESULTADOS))
         evento_norm = _normalizar_evento(evento) if evento else None
+        # O mesmo arquivo aparece em vários lugares (ex.: tipos.xsd em cada ZIP datado de XSDs):
+        # trechos de texto idêntico viram um só resultado,
+        # mostrando a cópia de URL mais recente em ordem alfabética (ZIPs datados) e o total de cópias.
         rows = await self.pool.fetch(
             """
-            WITH q AS (SELECT websearch_to_tsquery('portuguese', $1) AS q)
-            SELECT f.id, COALESCE(f.titulo, f.url) AS titulo, f.url, f.tipo_doc, t.secao,
-                   ts_headline('portuguese', t.texto, q.q,
+            WITH q AS (SELECT websearch_to_tsquery('portuguese', $1) AS q),
+            achados AS (
+                SELECT f.id, COALESCE(f.titulo, f.url) AS titulo, f.url, f.tipo_doc, t.secao, t.texto,
+                       v.sha256, t.ordem, ts_rank_cd(t.tsv, q.q) AS relevancia,
+                       COUNT(*) OVER (PARTITION BY md5(t.texto)) AS copias,
+                       ROW_NUMBER() OVER (PARTITION BY md5(t.texto) ORDER BY f.url DESC) AS n
+                FROM trechos t
+                JOIN documentos_versao v ON v.id = t.versao_id AND v.vigente
+                JOIN fontes f ON f.id = v.fonte_id
+                CROSS JOIN q
+                WHERE t.tsv @@ q.q
+                  AND ($2::text IS NULL OR f.tipo_doc = $2)
+                  AND ($3::text IS NULL OR t.secao ILIKE '%' || $3 || '%' OR t.texto ILIKE '%' || $3 || '%')
+                  AND ($4 OR f.status = 'ativo')
+            )
+            SELECT a.id, a.titulo, a.url, a.tipo_doc, a.secao, a.relevancia, a.copias,
+                   ts_headline('portuguese', a.texto, q.q,
                        'StartSel=«, StopSel=», MaxWords=45, MinWords=20, MaxFragments=2, FragmentDelimiter= … ')
-                       AS trecho,
-                   ts_rank_cd(t.tsv, q.q) AS relevancia
-            FROM trechos t
-            JOIN documentos_versao v ON v.id = t.versao_id AND v.vigente
-            JOIN fontes f ON f.id = v.fonte_id
-            CROSS JOIN q
-            WHERE t.tsv @@ q.q
-              AND ($2::text IS NULL OR f.tipo_doc = $2)
-              AND ($3::text IS NULL OR t.secao ILIKE '%' || $3 || '%' OR t.texto ILIKE '%' || $3 || '%')
-              AND ($4 OR f.status = 'ativo')
-            ORDER BY relevancia DESC, f.id, t.ordem
+                       AS trecho
+            FROM achados a CROSS JOIN q
+            WHERE a.n = 1
+            ORDER BY a.relevancia DESC, a.id, a.ordem
             LIMIT $5
             """,
             consulta,
@@ -147,6 +158,7 @@ class BaseDocumentos:
                 secao=r["secao"],
                 trecho=" ".join(r["trecho"].split()),
                 relevancia=float(r["relevancia"]),
+                copias=r["copias"],
             )
             for r in rows
         ]

@@ -272,3 +272,29 @@ async def test_ponta_a_ponta_varredura_e_tools_mcp(pool, originais):
 
         status = (await client.call_tool("status_base", {})).data
         assert "concluida" in status and "pacote_comunicacao" in status
+
+
+async def test_buscar_agrupa_trechos_identicos_de_copias(pool):
+    """O mesmo arquivo em vários ZIPs datados vira um resultado só, com a contagem de cópias."""
+    from especialista_esocial.core.documentos import BaseDocumentos
+
+    for i, data in enumerate(["2026-11-23", "2027-01-18"], start=1):
+        await pool.execute(
+            "INSERT INTO fontes (id, url, tipo_doc) VALUES ($1, $2, 'xsd')",
+            i,
+            f"{BASE}/manuais/{data}_esquemas.zip!/tipos.xsd",
+        )
+        await pool.execute(
+            "INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao) VALUES ($1, $1, $2, 1, 'ok')",
+            i,
+            str(i) * 64,
+        )
+        await pool.execute(
+            "INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES ($1, 0, 'schema', 'element indRetif (TS_indRetif)')",
+            i,
+        )
+
+    achados = await BaseDocumentos(pool).buscar("indRetif")
+    assert len(achados) == 1
+    assert achados[0].copias == 2
+    assert "2027-01-18" in achados[0].url  # a cópia mais recente

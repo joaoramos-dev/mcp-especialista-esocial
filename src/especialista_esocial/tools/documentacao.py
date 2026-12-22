@@ -142,6 +142,8 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
                 linhas.append(f"  Seção: {a.secao}")
             linhas.append(f"  {a.trecho}")
             linhas.append(f"  {a.url}")
+            if a.copias > 1:
+                linhas.append(f"  (o mesmo trecho está em mais {a.copias - 1} documentos)")
         linhas.append("")
         linhas.append("→ documento(id=<n>, secao='<título>') para ler a seção inteira")
         return "\n".join(linhas)
