@@ -83,7 +83,7 @@ def _formatar_status(st: Status) -> str:
         )
         if u.detalhes.get("retirada_suspensa"):
             linhas.append(f"  Retirada suspensa: {u.detalhes['retirada_suspensa']}")
-        for rotulo in ("novos", "alterados", "retirados"):
+        for rotulo in ("novos", "alterados", "retirados", "reprocessados"):
             urls = u.detalhes.get(rotulo) or []
             if urls and (rotulo != "novos" or len(urls) <= 10):  # 1ª carga: centenas de novos
                 linhas.append(f"  {rotulo.capitalize()}:")

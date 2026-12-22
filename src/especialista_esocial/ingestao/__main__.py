@@ -35,6 +35,7 @@ async def _main(args: argparse.Namespace) -> int:
             PastaOriginais(os.environ.get("ORIGINAIS_DIR", "originais")),
             sementes=tuple(args.semente) or SEMENTES,
             max_urls=args.max_urls,
+            retirar=not args.semente,  # sementes próprias = varredura parcial
         )
     finally:
         await fetcher.close()

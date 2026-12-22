@@ -313,3 +313,33 @@ async def test_arquivo_inalterado_nao_e_extraido_de_novo(pool, originais, monkey
     assert rel.novos == [] and rel.alterados == []
     assert PDF not in extraidos and ZIP not in extraidos and CSV not in extraidos
     assert BASE in extraidos  # páginas são extraídas para calcular o hash do texto
+
+
+async def test_extracao_que_falhou_e_reprocessada_na_proxima_varredura(pool, originais, monkeypatch):
+    """Corrigido o extrator, o mesmo arquivo (mesmo hash) é extraído de novo."""
+    from especialista_esocial.ingestao import varredura as modulo
+    from especialista_esocial.ingestao.extracao import Extraido
+
+    original = modulo.extrair
+    monkeypatch.setattr(
+        modulo, "extrair", lambda url, ct, c: Extraido(status="erro", erro="bug") if url == CSV else original(url, ct, c)
+    )
+    await _varrer(pool, originais, _site())
+    monkeypatch.setattr(modulo, "extrair", original)
+
+    rel, _ = await _varrer(pool, originais, _site())
+    assert rel.reprocessados == [CSV]
+    assert rel.novos == [] and rel.alterados == []
+    versoes = await pool.fetch(
+        "SELECT v.status_extracao, v.erro FROM documentos_versao v JOIN fontes f ON f.id = v.fonte_id WHERE f.url = $1",
+        CSV,
+    )
+    assert [(v["status_extracao"], v["erro"]) for v in versoes] == [("ok", None)]
+    assert await pool.fetchval("SELECT COUNT(*) FROM trechos WHERE texto LIKE '%Acrelândia%'") == 1
+
+
+async def test_varredura_parcial_nao_retira_o_resto(pool, originais):
+    await _varrer(pool, originais, _site())
+    rel = await varrer(pool, FakeFetcher(_site()), originais, sementes=(SUB,), retirar=False)
+    assert rel.retirados == [] and rel.retirada_suspensa == "varredura parcial"
+    assert await pool.fetchval("SELECT COUNT(*) FROM fontes WHERE status = 'retirado'") == 0

@@ -59,7 +59,7 @@ class Registro:
         """Fonte com o hash da versão vigente (ou None se a URL é nova)."""
         row = await self.pool.fetchrow(
             """
-            SELECT f.id, f.status, v.sha256
+            SELECT f.id, f.status, v.sha256, v.status_extracao
             FROM fontes f
             LEFT JOIN documentos_versao v ON v.fonte_id = f.id AND v.vigente
             WHERE f.url = $1
@@ -133,7 +133,9 @@ class Registro:
                     (fonte_id, sha256, tamanho, content_type, caminho_original, publicado_em,
                      status_extracao, erro, vigente)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
-                ON CONFLICT (fonte_id, sha256) DO UPDATE SET vigente = TRUE, capturado_em = NOW()
+                ON CONFLICT (fonte_id, sha256) DO UPDATE SET
+                    vigente = TRUE, capturado_em = NOW(),
+                    status_extracao = EXCLUDED.status_extracao, erro = EXCLUDED.erro
                 RETURNING id
                 """,
                 fonte_id,

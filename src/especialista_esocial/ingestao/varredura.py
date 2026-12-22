@@ -45,6 +45,7 @@ class Relatorio:
     retirados: list[str] = field(default_factory=list)
     falhas: dict[str, str] = field(default_factory=dict)
     retirada_suspensa: str | None = None
+    reprocessados: list[str] = field(default_factory=list)  # extração que tinha dado erro
 
     def contagens(self) -> dict[str, int]:
         return {
@@ -62,6 +63,7 @@ class Relatorio:
             "retirados": self.retirados,
             "falhas": self.falhas,
             "retirada_suspensa": self.retirada_suspensa,
+            "reprocessados": self.reprocessados,
         }
 
 
@@ -193,7 +195,8 @@ class _Varredura:
         links = extraido.links if extraido else []
 
         existente = await self.registro.fonte(url)
-        if existente and existente["sha256"] == sha:
+        mesmo_conteudo = existente is not None and existente["sha256"] == sha
+        if mesmo_conteudo and existente["status_extracao"] != "erro":
             self.vistos.add(existente["id"])
             await self.registro.marcar_vista(existente["id"], self.titulos_links.get(url))
             if existente["status"] == "retirado":
@@ -225,7 +228,11 @@ class _Varredura:
             url, escopo.classificar(url, titulo), titulo, origem_id, versao
         )
         self.vistos.add(fonte_id)
-        (self.relatorio.alterados if existente else self.relatorio.novos).append(url)
+        if mesmo_conteudo:
+            # mesmo arquivo cuja extração tinha falhado: reprocessado com o extrator atual
+            self.relatorio.reprocessados.append(url)
+        else:
+            (self.relatorio.alterados if existente else self.relatorio.novos).append(url)
 
         if extraido.filhos and profundidade < MAX_PROFUNDIDADE_ZIP:
             for caminho, dados in extraido.filhos:
@@ -268,6 +275,14 @@ async def varrer(
     originais: PastaOriginais,
     sementes: tuple[str, ...] = escopo.SEMENTES,
     max_urls: int = MAX_URLS,
+    retirar: bool = True,
 ) -> Relatorio:
-    """Executa uma varredura completa e grava o relatório em `varreduras`."""
-    return await _Varredura(Registro(pool), fetcher, originais, max_urls).executar(sementes)
+    """Executa uma varredura e grava o relatório em `varreduras`.
+
+    `retirar=False` (use em varredura parcial, com sementes próprias): o que não foi visto
+    pode só estar fora do pedaço varrido, então nada é marcado como retirado.
+    """
+    v = _Varredura(Registro(pool), fetcher, originais, max_urls)
+    if not retirar:
+        v.relatorio.retirada_suspensa = "varredura parcial"
+    return await v.executar(sementes)
