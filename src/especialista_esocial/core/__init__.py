@@ -1,6 +1,6 @@
-"""Core domain: repository, watcher, parser."""
+"""Core domain: leitura da base (documentos, repository estruturado) e parser XSD."""
 
+from especialista_esocial.core.documentos import BaseDocumentos
 from especialista_esocial.core.repository import EsocialRepository
-from especialista_esocial.core.watcher import EsocialWatcher, SyncResult
 
-__all__ = ["EsocialRepository", "EsocialWatcher", "SyncResult"]
+__all__ = ["BaseDocumentos", "EsocialRepository"]

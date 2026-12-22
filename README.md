@@ -1,301 +1,103 @@
 # MCP Especialista eSocial
 
-<p align="center">
-  <strong>Servidor MCP com conhecimento profundo do eSocial S-1.3 — leiaute completo, regras de validação, MOS e Notas Técnicas indexados.</strong>
-</p>
+Servidor MCP que torna consultável por IA **toda a documentação oficial do eSocial** publicada no gov.br:
+leiautes, Manual de Orientação (MOS), notas técnicas, notas orientativas, XSDs, WSDLs, manuais e páginas do site.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/leiaute-S--1.3-009c3b" alt="Leiaute S-1.3">
-  <img src="https://img.shields.io/badge/eventos-50-002776" alt="50 eventos">
-  <img src="https://img.shields.io/badge/regras-118-FFDF00?labelColor=002776" alt="118 regras">
-  <img src="https://img.shields.io/badge/campos_XSD-~10k-009c3b" alt="~10k campos">
-  <img src="https://img.shields.io/badge/MCP-compatível-7c3aed" alt="MCP Compatible">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licença-MIT-FFDF00?labelColor=002776" alt="License MIT"></a>
-</p>
+> **Status: em desenvolvimento.** A fase F1 (varredura do gov.br + busca textual) está pronta.
+> Busca semântica, extratores estruturados e histórico de mudanças vêm nas próximas fases.
+> O desenho completo está em [`docs/arquitetura.md`](docs/arquitetura.md).
 
----
-
-## Por que este projeto?
-
-O eSocial é o sistema mais complexo da obrigação acessória brasileira — 50 eventos, milhares de campos, 118 regras de validação interconectadas, manual de 300+ páginas e notas técnicas que mudam o comportamento silenciosamente.
-
-**Este MCP transforma toda essa documentação em conhecimento consultável por IA.**
+## Como funciona
 
 ```text
-Você:  "Quais campos são obrigatórios no S-2200 para trabalhador estrangeiro?"
-
-IA:    Segundo o XSD do S-2200, para estrangeiro (paisNac ≠ 105):
-       - dtChegada: obrigatório
-       - classTrabEstworking: obrigatório  
-       - casadoBr: obrigatório
-       - filhosBr: obrigatório
-       
-       Regra REGRA_ESTRANG_BRASIL valida consistência.
+gov.br/esocial ──► varredura (CLI agendada) ──► PostgreSQL ◄── servidor MCP (só leitura) ◄── Claude, Cursor...
+                    • descobre links           • fontes          • buscar
+                    • baixa e compara SHA-256  • versões         • documento
+                    • extrai texto, divide     • trechos (FTS)   • status_base
+                      em trechos               • varreduras
 ```
 
-```text
-Você:  "Qual a ordem de envio para admitir um funcionário?"
+- **Primeira varredura:** captura tudo sob `gov.br/esocial/` (exceto notícias), inclusive o conteúdo dos ZIPs.
+- **Varreduras seguintes:** baixam tudo de novo e comparam o hash. O que é novo entra, o que mudou vira
+  uma nova versão (a antiga é mantida) e o que sumiu do site é marcado como retirado.
+- Os arquivos originais ficam numa pasta endereçada por hash (`originais/ab/cd/<sha256>.<ext>`).
 
-IA:    Cadeia de dependências:
-       1. S-1000 (empregador) — pré-requisito de tudo
-       2. S-1005 (estabelecimento) — opcional se já existe
-       3. S-2200 (admissão) — requer S-1000 ativo
-       
-       Fonte: relações do evento S-2200.
-```
+## Rodando localmente
 
----
-
-## Início Rápido
-
-```json
-{
-  "mcpServers": {
-    "especialista-esocial": {
-      "url": "https://mcp-especialista-esocial.fly.dev/sse"
-    }
-  }
-}
-```
-
-Adicione ao arquivo de configuração MCP do seu cliente (Claude Desktop, Cursor, VS Code, etc.). Reinicie. Pronto.
-
----
-
-## O que tem dentro
-
-| Módulo | Conteúdo |
-| ------ | -------- |
-| **Eventos** | 50 fichas completas com campos, regras associadas e dependências |
-| **XSD** | ~10.148 campos parseados com tipos, tamanhos, obrigatoriedade |
-| **Regras** | 118 regras de validação com condições e mensagens de erro |
-| **MOS** | Manual de Orientação do eSocial indexado por seção |
-| **NTs** | Notas Técnicas com alterações de leiaute |
-| **Tabelas** | 29 tabelas de domínio (categorias, países, naturezas, etc.) |
-| **Enums** | 146 enumerações do XSD |
-| **Relações** | Grafo de dependências entre eventos |
-
----
-
-## Arquitetura
-
-```mermaid
-flowchart TB
-    subgraph Fontes["📚 Fontes Oficiais"]
-        XSD[XSDs eSocial S-1.3]
-        MOS[Manual de Orientação]
-        NT[Notas Técnicas]
-        TAB[Tabelas de Domínio]
-    end
-
-    subgraph Ingestão["⚙️ Ingestão"]
-        Parser[XSD Parser]
-        Indexer[Indexador FTS]
-        Embed[Embeddings]
-    end
-
-    subgraph Storage["🗄️ PostgreSQL"]
-        DB[(eventos, campos,<br/>regras, mos, nts,<br/>tabelas, enums)]
-    end
-
-    subgraph MCP["🤖 MCP Server"]
-        Tools[17 Tools]
-        SSE[SSE Endpoint]
-    end
-
-    subgraph Clients["💻 Clientes"]
-        Claude[Claude Desktop]
-        Cursor[Cursor]
-        VSCode[VS Code]
-        API[Qualquer MCP Client]
-    end
-
-    XSD --> Parser
-    MOS --> Indexer
-    NT --> Indexer
-    TAB --> Indexer
-    Parser --> DB
-    Indexer --> DB
-    Embed --> DB
-    DB --> Tools
-    Tools --> SSE
-    SSE --> Claude
-    SSE --> Cursor
-    SSE --> VSCode
-    SSE --> API
-```
-
----
-
-## Tools Disponíveis
-
-### Descoberta
-
-| Tool | Uso |
-| ---- | --- |
-| `how_to_use` | Lista tools ou documentação detalhada de uma tool específica |
-| `sumario` | Estatísticas gerais: eventos, regras, tabelas, campos |
-
-### Eventos e Estrutura
-
-| Tool | Uso |
-| ---- | --- |
-| `eventos` | Fichas dos eventos (list, get) |
-| `xsd` | Campos XSD por evento ou busca por nome de campo |
-| `tipos` | Tipos XSD (patterns, lengths) |
-| `enums` | Enumerações e valores válidos |
-| `relacoes` | Dependências e cadeia de eventos |
-
-### Documentação
-
-| Tool | Uso |
-| ---- | --- |
-| `mos` | Seções do Manual de Orientação |
-| `nts` | Notas Técnicas |
-| `tabelas` | Tabelas de domínio (categorias, países, etc.) |
-| `regras` | Regras de validação com condições |
-
-### Busca e Contexto
-
-| Tool | Uso |
-| ---- | --- |
-| `busca` | Busca textual cross-módulo (FTS + semântica) |
-| `contexto` | Contexto completo de um evento (XSD + regras + código) |
-| `versoes` | Histórico de versões e diffs entre leiautes |
-
----
-
-## Versões Suportadas
-
-| Versão | Status | Vigência |
-| ------ | ------ | -------- |
-| **S-1.3** | ✅ Atual | Abril/2025 em diante |
-| S-1.2 | ⏳ Legado | Jan/2024 - Mar/2025 |
-| S-1.1 | 📦 Histórico | 2022 - 2023 |
-
-### Linha do Tempo das Versões
-
-```text
-2019 ────── 2022 ────── 2024 ────── 2025 ──────▶
-  │          │           │           │
-S-1.0      S-1.1       S-1.2       S-1.3
-(inicial)  (simplif.)  (ajustes)   (atual)
-```
-
-### O que muda entre versões
-
-| Mudança Típica | Exemplo |
-| -------------- | ------- |
-| **Novos campos** | `infoMV` no S-1200 (S-1.2+) |
-| **Campos removidos** | `ideADC` simplificado (S-1.1+) |
-| **Regras alteradas** | REGRA_EVENTO_EXT revisada |
-| **Novos eventos** | S-2405 (Alteração cadastral) |
-| **Tabelas atualizadas** | Novos códigos Tabela-06 |
-
-### Consultar Versões
-
-```text
-Você:  versoes(mode="atual")
-IA:    Versão ativa: S-1.3 (vigente desde 01/04/2025)
-
-Você:  versoes(mode="diff", de="S-1.2", para="S-1.3")
-IA:    Changelog S-1.2 → S-1.3:
-       - Novo campo infoRetif no S-1200
-       - Regra REGRA_VALID_DT alterada
-       - Tabela-29 com novos códigos...
-```
-
----
-
-## Configuração por Cliente
-
-### Claude Desktop
-
-`claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "especialista-esocial": {
-      "url": "https://mcp-especialista-esocial.fly.dev/sse"
-    }
-  }
-}
-```
-
-### Cursor
-
-`.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "especialista-esocial": {
-      "url": "https://mcp-especialista-esocial.fly.dev/sse"
-    }
-  }
-}
-```
-
----
-
-## Self-hosting
-
-Se preferir hospedar sua própria instância:
-
-### Requisitos
-
-- Python 3.11+
-- PostgreSQL 15+
-- uv (gerenciador de pacotes)
-
-### Deploy local
+Requisitos: Python 3.11+, [uv](https://docs.astral.sh/uv/) e Docker.
 
 ```bash
-git clone https://github.com/seu-usuario/mcp-especialista-esocial.git
-cd mcp-especialista-esocial
-
-# Subir banco
-docker-compose up -d
-
-# Ingerir dados
 uv sync
-uv run python scripts/ingest.py
+```
 
-# Rodar servidor
+```bash
+docker compose up -d
+```
+
+```bash
+cp .env.example .env   # ajuste DATABASE_URL para postgresql://esocial:esocial@localhost:5434/esocial_knowledge
+```
+
+Popular a base (a primeira varredura leva algum tempo: 1 requisição por segundo):
+
+```bash
+uv run python -m especialista_esocial.ingestao -v
+```
+
+Subir o servidor MCP (STDIO):
+
+```bash
 uv run python -m especialista_esocial
 ```
 
-### Deploy Fly.io
+Configuração no cliente MCP (ex.: Claude Desktop):
 
-```bash
-fly launch --no-deploy
-fly postgres create --name especialista-esocial-db
-fly postgres attach especialista-esocial-db
-fly deploy
+```json
+{
+  "mcpServers": {
+    "especialista-esocial": {
+      "command": "uv",
+      "args": ["run", "--directory", "/caminho/para/mcp-especialista-esocial", "python", "-m", "especialista_esocial"],
+      "env": { "DATABASE_URL": "postgresql://esocial:esocial@localhost:5434/esocial_knowledge" }
+    }
+  }
+}
 ```
 
----
+## Tools
 
-## Estrutura do Projeto
+| Tool | Para quê |
+|---|---|
+| `buscar(consulta, tipo_doc?, evento?)` | Busca em toda a documentação capturada; devolve trechos com o documento de origem |
+| `documento(id, secao?, parte?, versao?)` | Lê um documento: metadados, versões, itens (se for ZIP) e texto |
+| `status_base()` | Última varredura (novos, alterados, retirados, falhas) e documentos por tipo |
+
+Tools legadas, que leem tabelas estruturadas populadas por `scripts/ingest.py` e serão substituídas
+nas fases F3/F4: `eventos`, `xsd`, `regras`, `tabelas`, `enums`, `tipos`, `relacoes`, `versoes`,
+`contexto` e `validar_xml`.
+
+## Estrutura
 
 ```text
 src/especialista_esocial/
-├── server.py          # FastMCP entrypoint
-├── core/              # repository, watcher, xsd_parser
-├── infra/             # postgres, embeddings, schema_cache
-├── models/            # DTOs Pydantic
-└── tools/             # 17 MCP tools
+├── ingestao/   # varredura: escopo, fetcher, extração, trechos, originais, registro
+├── core/       # leitura: documentos (camada genérica), repository (tabelas estruturadas), xsd_parser
+├── infra/      # postgres, embeddings, schema_cache
+├── models/     # DTOs Pydantic das tools legadas
+├── tools/      # tools MCP
+└── server.py   # FastMCP
+db/schema.sql   # schema completo
+tests/          # inclui fixtures reais do gov.br (tests/fixtures/govbr)
 ```
 
----
+## Testes
+
+```bash
+uv run pytest
+```
+
+Os testes de varredura, integração e E2E sobem um Postgres com pgvector via Docker e pulam sozinhos sem ele.
 
 ## Licença
 
-MIT — use como quiser.
-
----
-
-<p align="center">
-  <sub>Conhecimento profundo do eSocial para agentes de IA</sub>
-</p>
+MIT

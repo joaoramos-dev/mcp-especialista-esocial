@@ -16,7 +16,6 @@ from especialista_esocial.models import (
     EnumModel,
     EventoSummary,
     RegraModel,
-    SearchResult,
     TipoModel,
     ValidationError,
     ValidationResult,
@@ -58,17 +57,6 @@ def regra_model_strategy(draw: st.DrawFn) -> RegraModel:
         eventos=draw(st.lists(st.text(min_size=1, max_size=10), max_size=5)),
         campos=draw(st.lists(st.text(max_size=50), max_size=5)),
         condicao=draw(st.one_of(st.none(), st.text(max_size=200))),
-    )
-
-
-@st.composite
-def search_result_strategy(draw: st.DrawFn) -> SearchResult:
-    """Generate random SearchResult."""
-    return SearchResult(
-        modulo=draw(st.sampled_from(["eventos", "xsd", "regras", "tabelas", "enums", "mos"])),
-        ref=draw(st.text(min_size=1, max_size=50).filter(lambda x: x.strip())),
-        preview=draw(st.text(max_size=200)),
-        score=draw(st.floats(min_value=0.0, max_value=1.0, allow_nan=False)),
     )
 
 
@@ -142,14 +130,6 @@ class TestJSONRoundTrip:
         """RegraModel survives JSON round-trip."""
         json_str = original.model_dump_json()
         parsed = RegraModel.model_validate_json(json_str)
-        assert parsed == original
-
-    @given(search_result_strategy())
-    @settings(max_examples=50)
-    def test_search_result_roundtrip(self, original: SearchResult) -> None:
-        """SearchResult survives JSON round-trip."""
-        json_str = original.model_dump_json()
-        parsed = SearchResult.model_validate_json(json_str)
         assert parsed == original
 
     @given(validation_result_strategy())

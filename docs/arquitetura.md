@@ -1,6 +1,6 @@
 # Arquitetura — MCP Especialista eSocial
 
-> Status: **proposta aprovada, implementação não iniciada.**
+> Status: **F1 implementada** (varredura, camada genérica e tools `buscar`, `documento`, `status_base`). F2–F5 pendentes.
 > Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
 > referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
 
@@ -68,6 +68,15 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
   e visões internas do Plone (`/view`, `folder_*`, `sendto_form` etc.), exceto quando lidas como metadado.
 - Normaliza URLs: força `https`, remove fragmento (`#...`) e barra final em arquivos (`.zip/` → `.zip`).
 - Leiautes publicados em HTML (`leiautes-esocial-versao-*/index.html`) são capturados como documentos, base do extrator da F4.
+
+**Decisões de implementação da F1:**
+
+- Página HTML é versionada pelo SHA-256 do **texto extraído**, não dos bytes: o Plone muda o HTML a cada acesso
+  (menus, tokens, datas) sem mudar o conteúdo. Arquivos continuam pelo SHA-256 dos bytes.
+- Retirada protegida: URL que falhou (rede, 5xx, 403) conta como presente; se uma semente falhar, se a proporção de
+  falhas passar de 10% ou se o limite de URLs for atingido, a varredura não retira nada e registra o motivo.
+- Itens de ZIP têm URL `<url do zip>!/<caminho interno>`. ZIP inalterado mantém os itens sem reprocessar.
+- A data "Publicado em"/"Atualizado em" da página `/view` só é buscada quando o arquivo tem versão nova.
 
 ### Dados
 

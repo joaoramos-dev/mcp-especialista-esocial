@@ -20,3 +20,6 @@ venv/
 # Build
 dist/
 *.egg-info/
+
+# Originais baixados pela varredura
+originais/

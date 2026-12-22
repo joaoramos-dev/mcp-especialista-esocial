@@ -281,92 +281,6 @@ class DataIngestor:
         self.stats["tipos"] = stats
         print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
 
-    async def ingest_mos(self) -> None:
-        """Ingere mos.json na tabela mos_secoes."""
-        print("📥 Ingerindo MOS (Manual de Orientação)...")
-        data = self._load_json("mos.json")
-        if not data:
-            return
-
-        sql = """
-            INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT DO NOTHING
-        """
-        # MOS não tem unique constraint natural, vamos fazer DELETE + INSERT
-        async with self.pool.acquire() as conn:
-            await conn.execute("DELETE FROM mos_secoes")
-
-        records = []
-        for parte_key, parte_data in data.items():
-            eventos = parte_data.get("eventos", [])
-            evento_codigo = eventos[0] if eventos else None
-            secoes = parte_data.get("secoes", [])
-
-            for ordem, secao in enumerate(secoes):
-                records.append((
-                    evento_codigo,
-                    parte_key,
-                    secao.get("heading", ""),
-                    secao.get("content", ""),
-                    ordem,
-                ))
-
-        stats = IngestStats()
-        async with self.pool.acquire() as conn:
-            for record in records:
-                try:
-                    await conn.execute(sql, *record)
-                    stats.inserted += 1
-                except asyncpg.PostgresError as e:
-                    stats.errors += 1
-                    print(f"    ✗ Erro: {e}")
-
-        self.stats["mos_secoes"] = stats
-        print(f"  ✓ {stats.inserted} inseridos")
-
-    async def ingest_nts(self) -> None:
-        """Ingere nts.json na tabela nts."""
-        print("📥 Ingerindo Notas Técnicas...")
-        data = self._load_json("nts.json")
-        if not data:
-            return
-
-        sql = """
-            INSERT INTO nts (nome, titulo, data_publicacao, conteudo)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (nome) DO UPDATE SET
-                titulo = EXCLUDED.titulo,
-                data_publicacao = EXCLUDED.data_publicacao,
-                conteudo = EXCLUDED.conteudo
-        """
-
-        records = []
-        for nome, nt in data.items():
-            # Tenta parsear data no formato YYYY-MM ou YYYY-MM-DD
-            data_str = nt.get("data")
-            data_pub = None
-            if data_str:
-                from datetime import date
-                # Se vier como YYYY-MM, adiciona -01
-                date_str = f"{data_str}-01" if len(data_str) == 7 else data_str
-                try:
-                    parts = date_str.split("-")
-                    data_pub = date(int(parts[0]), int(parts[1]), int(parts[2]))
-                except (ValueError, IndexError):
-                    data_pub = None
-
-            records.append((
-                nome,
-                nt.get("titulo", ""),
-                data_pub,
-                json.dumps({"secoes": nt.get("secoes", [])}),
-            ))
-
-        stats = await self._execute_batch("nts", records, sql, ["nome"])
-        self.stats["nts"] = stats
-        print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
-
     async def ingest_all(self) -> None:
         """Executa ingestão de todos os JSONs."""
         print(f"\n🚀 Iniciando ingestão de {self.data_dir}\n")
@@ -377,8 +291,6 @@ class DataIngestor:
         await self.ingest_tabelas()
         await self.ingest_enums()
         await self.ingest_tipos()
-        await self.ingest_mos()
-        await self.ingest_nts()
 
         self._print_summary()
 

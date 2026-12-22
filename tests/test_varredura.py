@@ -1,0 +1,274 @@
+"""Varredura de ponta a ponta: fetcher em memória (fixtures reais do gov.br) + Postgres real.
+
+Cobre o ciclo da docs/arquitetura.md (Q5/Q10): primeira carga, varredura sem mudança,
+arquivo alterado, documento retirado e reaparecido, falha temporária e semente fora do ar.
+Requer Docker; pula sozinho sem ele.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+
+import asyncpg
+import pytest
+
+from especialista_esocial.ingestao.fetcher import FakeFetcher
+from especialista_esocial.ingestao.originais import PastaOriginais
+from especialista_esocial.ingestao.varredura import varrer
+
+PostgresContainer = pytest.importorskip("testcontainers.community.postgres").PostgresContainer
+
+
+def _docker_available() -> bool:
+    try:
+        import docker
+
+        docker.from_env().ping()
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _docker_available(), reason="Docker não disponível")
+
+SCHEMA = (Path(__file__).parent.parent / "db" / "schema.sql").read_text()
+FIX = Path(__file__).parent / "fixtures" / "govbr"
+
+BASE = "https://www.gov.br/esocial/pt-br/documentacao-tecnica"
+PDF = f"{BASE}/manuais/nota-orientativa-s-1-3-03-2025.pdf"
+ZIP = f"{BASE}/manuais/pacote-de-comunicacao-esocial-v1-6.zip"
+CSV = f"{BASE}/manuais/entes-federados-responsaveis.csv"
+LEIAUTE = f"{BASE}/leiautes-esocial-versao-s-1-3-nt-08-2026"
+SUB = f"{BASE}/manuais"
+
+HTML = "text/html; charset=utf-8"
+
+
+def _pagina(titulo: str, corpo: str, ruido: str = "") -> bytes:
+    return (
+        f"<html><head><title>{titulo} — eSocial</title><script>{ruido}</script></head>"
+        f"<body><nav><a href='/esocial/pt-br'>Início</a></nav>"
+        f"<div id='content'><h1>{titulo}</h1>{corpo}</div></body></html>"
+    ).encode()
+
+
+def _site(**trocas: tuple[str, bytes] | None) -> dict[str, tuple[str, bytes]]:
+    """Site mínimo: semente → subpágina, PDF, ZIP, CSV, leiaute; links fora do escopo são ignorados."""
+    corpo = f"""
+        <p>Documentação técnica do eSocial.</p>
+        <a href="{SUB}/">Manuais</a>
+        <a href="http://www.gov.br/esocial/pt-br/documentacao-tecnica/leiautes-esocial-versao-s-1-3-nt-08-2026/index.html">
+            Leiautes NT 08/2026</a>
+        <a href="/esocial/pt-br/noticias/qualquer">Notícia</a>
+        <a href="https://www.receita.fazenda.gov.br/x.pdf">Externo</a>
+        <a href="{BASE}/@@search?q=x">Busca</a>
+    """
+    sub = f"""
+        <p>Manuais e notas orientativas.</p>
+        <a href="{PDF}">Nota Orientativa S-1.3 03/2025</a>
+        <a href="{ZIP}/">Pacote de Comunicação v1.6</a>
+        <a href="{CSV}">Entes federados</a>
+    """
+    site = {
+        BASE: (HTML, _pagina("Documentação Técnica", corpo)),
+        SUB: (HTML, _pagina("Manuais", sub)),
+        PDF: ("application/pdf", (FIX / "nota-orientativa-s-1-3-03-2025.pdf").read_bytes()),
+        f"{PDF}/view": (HTML, (FIX / "nota-orientativa-s-1-3-03-2025.view.html").read_bytes()),
+        ZIP: ("application/zip", (FIX / "pacote-de-comunicacao-esocial-v1-6.zip").read_bytes()),
+        CSV: ("text/csv", (FIX / "entes-federados-responsaveis.csv").read_bytes()),
+        LEIAUTE: (HTML, (FIX / "leiaute-s-1-3-nt-08-2026.trecho.html").read_bytes()),
+    }
+    for chave, valor in trocas.items():
+        url = {"base": BASE, "sub": SUB, "pdf": PDF, "zip": ZIP, "csv": CSV}[chave]
+        if valor is None:
+            site.pop(url)
+        else:
+            site[url] = valor
+    return site
+
+
+@pytest.fixture(scope="module")
+def dsn():
+    container = PostgresContainer(image="pgvector/pgvector:pg16", username="t", password="t", dbname="t")
+    container.start()
+    try:
+        yield container.get_connection_url().replace("postgresql+psycopg2", "postgresql")
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+async def pool(dsn):
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
+    async with pool.acquire() as conn:
+        await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        await conn.execute(SCHEMA)
+    yield pool
+    await pool.close()
+
+
+@pytest.fixture
+def originais(tmp_path):
+    return PastaOriginais(tmp_path / "originais")
+
+
+async def _varrer(pool, originais, site, falhas=None):
+    fetcher = FakeFetcher(site, falhas=falhas)
+    relatorio = await varrer(pool, fetcher, originais, sementes=(BASE,))
+    return relatorio, fetcher
+
+
+async def test_primeira_varredura_captura_tudo_no_escopo(pool, originais):
+    rel, fetcher = await _varrer(pool, originais, _site())
+
+    assert rel.status == "concluida"
+    assert not rel.falhas
+    assert {BASE, SUB, PDF, ZIP, CSV, LEIAUTE} <= set(rel.novos)
+    # itens do ZIP viram documentos ligados ao ZIP, com nome decodificado de cp437/cp850
+    itens_zip = [u for u in rel.novos if u.startswith(f"{ZIP}!/")]
+    assert len(itens_zip) == 21
+    assert any("Pacote de Comunicação eSocial v1.6/WSDL/" in u for u in itens_zip)
+
+    # fora do escopo nunca é buscado; URLs normalizadas (https, sem /index.html, sem barra final)
+    assert not any("noticias" in u or "receita" in u or "@@" in u for u in fetcher.chamadas)
+    assert f"{ZIP}/" not in fetcher.chamadas
+
+    fontes = {r["url"]: r for r in await pool.fetch("SELECT * FROM fontes")}
+    assert fontes[PDF]["tipo_doc"] == "nota_orientativa"
+    assert fontes[PDF]["titulo"] == "Nota Orientativa S-1.3 03/2025"  # texto do link
+    assert fontes[LEIAUTE]["tipo_doc"] == "leiaute"
+    filho = next(u for u in itens_zip if u.endswith(".wsdl"))
+    assert fontes[filho]["origem_id"] == fontes[ZIP]["id"]
+    assert fontes[filho]["tipo_doc"] == "pacote_comunicacao"
+
+    versao_pdf = await pool.fetchrow(
+        "SELECT v.* FROM documentos_versao v JOIN fontes f ON f.id = v.fonte_id WHERE f.url = $1", PDF
+    )
+    assert versao_pdf["vigente"] and versao_pdf["status_extracao"] == "ok"
+    assert versao_pdf["publicado_em"] == "Atualizado em 30/01/2025 16h14"
+    assert originais.ler(versao_pdf["caminho_original"]) == _site()[PDF][1]
+
+    # trechos pesquisáveis em português
+    achados = await pool.fetch(
+        "SELECT secao FROM trechos WHERE tsv @@ plainto_tsquery('portuguese', 'evtInfoEmpregador')"
+    )
+    assert achados
+    relatorio = await pool.fetchrow("SELECT * FROM varreduras WHERE id = $1", rel.varredura_id)
+    assert relatorio["status"] == "concluida" and relatorio["novos"] == len(rel.novos)
+
+
+async def test_segunda_varredura_sem_mudanca_nao_grava_nada(pool, originais):
+    await _varrer(pool, originais, _site())
+    versoes_antes = await pool.fetchval("SELECT COUNT(*) FROM documentos_versao")
+
+    # mesmo conteúdo, mas o HTML do Plone traz ruído diferente a cada acesso
+    site = _site(base=(HTML, _site()[BASE][1].replace(b"<script></script>", b"<script>token=987</script>")))
+    rel, _ = await _varrer(pool, originais, site)
+
+    assert rel.novos == [] and rel.alterados == [] and rel.retirados == []
+    assert rel.inalterados >= 6
+    assert await pool.fetchval("SELECT COUNT(*) FROM documentos_versao") == versoes_antes
+
+
+async def test_arquivo_alterado_vira_nova_versao_e_mantem_a_antiga(pool, originais):
+    await _varrer(pool, originais, _site())
+    novo_csv = b"CNPJ;UF;ENTE FEDERATIVO\n123;DF;Distrito Federal\n"
+    rel, _ = await _varrer(pool, originais, _site(csv=("text/csv", novo_csv)))
+
+    assert rel.alterados == [CSV]
+    versoes = await pool.fetch(
+        """SELECT v.vigente, v.tamanho FROM documentos_versao v JOIN fontes f ON f.id = v.fonte_id
+           WHERE f.url = $1 ORDER BY v.id""",
+        CSV,
+    )
+    assert [v["vigente"] for v in versoes] == [False, True]
+    assert versoes[1]["tamanho"] == len(novo_csv)
+    assert await pool.fetchval(
+        "SELECT COUNT(*) FROM trechos WHERE texto LIKE '%Distrito Federal%'"
+    ) == 1
+
+
+async def test_documento_que_some_e_retirado_e_pode_voltar(pool, originais):
+    await _varrer(pool, originais, _site())
+
+    rel, _ = await _varrer(pool, originais, _site(csv=None))
+    assert rel.retirados == [CSV]
+    assert await pool.fetchval("SELECT status FROM fontes WHERE url = $1", CSV) == "retirado"
+    # versões nunca são apagadas
+    assert await pool.fetchval(
+        "SELECT COUNT(*) FROM documentos_versao v JOIN fontes f ON f.id = v.fonte_id WHERE f.url = $1", CSV
+    ) == 1
+
+    rel, _ = await _varrer(pool, originais, _site())
+    assert CSV in rel.novos
+    assert await pool.fetchval("SELECT status FROM fontes WHERE url = $1", CSV) == "ativo"
+
+
+def _zip(itens: dict[str, bytes]) -> tuple[str, bytes]:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for nome, dados in itens.items():
+            z.writestr(nome, dados)
+    return ("application/zip", buf.getvalue())
+
+
+async def test_item_removido_de_zip_alterado_e_retirado(pool, originais):
+    xsd = b'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="evtX"/></xs:schema>'
+    itens = {"xsd/a.xsd": xsd, "xsd/b.xsd": xsd.replace(b"evtX", b"evtY"), "leia.txt": b"leia-me"}
+    await _varrer(pool, originais, _site(zip=_zip(itens)))
+
+    del itens["leia.txt"]
+    rel, _ = await _varrer(pool, originais, _site(zip=_zip(itens)))
+
+    assert rel.alterados == [ZIP]
+    assert rel.novos == []  # itens que ficaram não mudaram
+    assert rel.retirados == [f"{ZIP}!/leia.txt"]
+
+
+async def test_falha_temporaria_nao_retira_documento(pool, originais):
+    await _varrer(pool, originais, _site())
+
+    rel, _ = await _varrer(pool, originais, _site(), falhas={ZIP})
+    assert ZIP in rel.falhas
+    assert rel.retirados == []  # nem o ZIP nem seus itens
+    assert await pool.fetchval("SELECT COUNT(*) FROM fontes WHERE status = 'retirado'") == 0
+
+
+async def test_semente_fora_do_ar_suspende_retirada(pool, originais):
+    await _varrer(pool, originais, _site())
+
+    rel, _ = await _varrer(pool, originais, _site(base=None))
+    assert rel.retirada_suspensa
+    assert rel.retirados == []
+    assert await pool.fetchval("SELECT COUNT(*) FROM fontes WHERE status = 'retirado'") == 0
+
+
+async def test_ponta_a_ponta_varredura_e_tools_mcp(pool, originais):
+    """Varre as fixtures e consulta pelas tools MCP, como um cliente faria."""
+    from fastmcp import Client, FastMCP
+
+    from especialista_esocial.core.documentos import BaseDocumentos
+    from especialista_esocial.tools.documentacao import register_documentacao
+
+    await _varrer(pool, originais, _site())
+    server = FastMCP("teste")
+    base = BaseDocumentos(pool)
+    register_documentacao(server, lambda: base)
+
+    async with Client(server) as client:
+        busca = (await client.call_tool("buscar", {"consulta": "evtInfoEmpregador", "tipo_doc": "leiaute"})).data
+        assert "Leiautes NT 08/2026 (leiaute)" in busca
+        fonte_id = int(busca.split("\n[", 1)[1].split("]", 1)[0])
+
+        doc = (await client.call_tool("documento", {"id": fonte_id, "secao": "S-1005"})).data
+        assert "## S-1005" in doc
+        assert "Grupo | Grupo Pai" in doc
+
+        zip_id = await pool.fetchval("SELECT id FROM fontes WHERE url = $1", ZIP)
+        doc_zip = (await client.call_tool("documento", {"id": zip_id})).data
+        assert "21 itens no arquivo" in doc_zip
+
+        status = (await client.call_tool("status_base", {})).data
+        assert "concluida" in status and "pacote_comunicacao" in status

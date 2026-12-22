@@ -26,8 +26,6 @@ TABLES_TO_SYNC = [
     "tabelas_dominio",
     "enums",
     "tipos",
-    "mos_secoes",
-    "nts",
     "embedding_cache",
 ]
 

@@ -117,46 +117,12 @@ CREATE TABLE tipos (
 
 CREATE INDEX idx_tipos_embedding ON tipos USING hnsw(embedding vector_cosine_ops);
 
--- MOS (Manual de Orientação)
-CREATE TABLE mos_secoes (
-    id SERIAL PRIMARY KEY,
-    evento_codigo VARCHAR(10),
-    parte VARCHAR(50),
-    heading TEXT NOT NULL,
-    conteudo TEXT NOT NULL,
-    ordem INTEGER,
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', heading), 'A') ||
-        setweight(to_tsvector('portuguese', conteudo), 'B')
-    ) STORED,
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_mos_evento ON mos_secoes(evento_codigo);
-CREATE INDEX idx_mos_tsv ON mos_secoes USING GIN(tsv);
-CREATE INDEX idx_mos_embedding ON mos_secoes USING hnsw(embedding vector_cosine_ops);
-
 -- Cache persistente de embeddings de queries (infra/embeddings.py)
 CREATE TABLE embedding_cache (
     query_hash TEXT PRIMARY KEY,
     embedding VECTOR(768),
     created_at TIMESTAMP DEFAULT NOW()
 );
-
--- Notas Técnicas
-CREATE TABLE nts (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    titulo TEXT,
-    data_publicacao DATE,
-    conteudo JSONB,
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', nome), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(titulo, '')), 'B')
-    ) STORED
-);
-
-CREATE INDEX idx_nts_tsv ON nts USING GIN(tsv);
 
 -- Relações entre eventos
 CREATE TABLE relacoes_eventos (
@@ -178,29 +144,74 @@ CREATE TABLE versoes (
     changelog JSONB
 );
 
--- Metadata
-CREATE TABLE metadata (
-    chave VARCHAR(50) PRIMARY KEY,
-    valor JSONB NOT NULL,
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+-- =====================================================================
+-- Camada genérica (docs/arquitetura.md, Q2/Q3/Q5/Q8/Q9/Q10)
+-- Escrita apenas pelo módulo de ingestão; o servidor MCP só lê.
+-- =====================================================================
+
+-- Uma URL capturada (página, arquivo, ou item dentro de um ZIP: "<url do zip>!/<caminho>")
+CREATE TABLE fontes (
+    id SERIAL PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    tipo_doc VARCHAR(30) NOT NULL,           -- nota_tecnica, mos, leiaute, xsd, pagina, ...
+    origem_id INTEGER REFERENCES fontes(id) ON DELETE CASCADE,  -- ZIP de onde veio
+    titulo TEXT,
+    status VARCHAR(20) NOT NULL DEFAULT 'ativo',  -- ativo | retirado
+    primeira_captura TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ultima_captura TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    retirado_em TIMESTAMPTZ
 );
 
--- View unificada para busca híbrida
-CREATE VIEW v_busca_unificada AS
-SELECT 'eventos' AS modulo, codigo AS ref, descricao AS preview, tsv, embedding
-FROM eventos
-UNION ALL
-SELECT 'xsd', evento_codigo || '.' || nome, descricao, tsv, embedding
-FROM campos_xsd
-UNION ALL
-SELECT 'regras', nome, descricao, tsv, embedding
-FROM regras
-UNION ALL
-SELECT 'tabelas', nome, descricao, tsv, embedding
-FROM tabelas_dominio
-UNION ALL
-SELECT 'enums', nome, descricao, tsv, embedding
-FROM enums
-UNION ALL
-SELECT 'mos', evento_codigo || '.' || heading, left(conteudo, 200), tsv, embedding
-FROM mos_secoes;
+CREATE INDEX idx_fontes_tipo ON fontes(tipo_doc);
+CREATE INDEX idx_fontes_origem ON fontes(origem_id);
+
+-- Cada conteúdo distinto (por SHA-256) já visto numa fonte. Nunca apagado (Q2).
+CREATE TABLE documentos_versao (
+    id SERIAL PRIMARY KEY,
+    fonte_id INTEGER NOT NULL REFERENCES fontes(id) ON DELETE CASCADE,
+    sha256 CHAR(64) NOT NULL,
+    tamanho BIGINT NOT NULL,
+    content_type TEXT,
+    caminho_original TEXT,                   -- relativo à pasta de originais (Q9); NULL p/ páginas
+    publicado_em TEXT,                       -- "Publicado em"/"Atualizado em" do Plone, quando houver
+    capturado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    vigente BOOLEAN NOT NULL DEFAULT TRUE,   -- a versão mais recente da fonte
+    status_extracao VARCHAR(20) NOT NULL,    -- ok | sem_texto | nao_suportado | erro
+    erro TEXT,
+    UNIQUE (fonte_id, sha256)
+);
+
+CREATE UNIQUE INDEX idx_versao_vigente ON documentos_versao(fonte_id) WHERE vigente;
+
+-- Trechos pesquisáveis de uma versão (Q11)
+CREATE TABLE trechos (
+    id SERIAL PRIMARY KEY,
+    versao_id INTEGER NOT NULL REFERENCES documentos_versao(id) ON DELETE CASCADE,
+    ordem INTEGER NOT NULL,
+    secao TEXT NOT NULL DEFAULT '',
+    texto TEXT NOT NULL,
+    tsv TSVECTOR GENERATED ALWAYS AS (
+        setweight(to_tsvector('portuguese', secao), 'A') ||
+        setweight(to_tsvector('portuguese', texto), 'B')
+    ) STORED,
+    embedding VECTOR(768),
+    UNIQUE (versao_id, ordem)
+);
+
+CREATE INDEX idx_trechos_versao ON trechos(versao_id);
+CREATE INDEX idx_trechos_tsv ON trechos USING GIN(tsv);
+CREATE INDEX idx_trechos_embedding ON trechos USING hnsw(embedding vector_cosine_ops);
+
+-- Relatório de cada varredura (Q10)
+CREATE TABLE varreduras (
+    id SERIAL PRIMARY KEY,
+    iniciada_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    finalizada_em TIMESTAMPTZ,
+    status VARCHAR(20) NOT NULL DEFAULT 'rodando',  -- rodando | concluida | falhou
+    novos INTEGER NOT NULL DEFAULT 0,
+    alterados INTEGER NOT NULL DEFAULT 0,
+    inalterados INTEGER NOT NULL DEFAULT 0,
+    retirados INTEGER NOT NULL DEFAULT 0,
+    falhas INTEGER NOT NULL DEFAULT 0,
+    detalhes JSONB NOT NULL DEFAULT '{}'      -- listas de URLs por categoria e erros
+);

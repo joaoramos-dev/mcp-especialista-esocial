@@ -6,12 +6,9 @@ Recebe PostgresAdapter via injeção de dependência.
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any
 
 from especialista_esocial.models.evento import EventoModel, EventoSummary
-from especialista_esocial.models.mos import MosSecao
-from especialista_esocial.models.nt import NTModel, NTSummary
 from especialista_esocial.models.regra import RegraModel, RegraSummary
 from especialista_esocial.models.relacao import RelacaoChain, RelacaoModel
 from especialista_esocial.models.tabela import TabelaModel, TabelaSummary
@@ -42,65 +39,6 @@ _WHERE_EVENTO_IN_JSONB = """
         WHERE UPPER(e) = UPPER($1)
     )
 """
-
-_TSQUERY = "plainto_tsquery('portuguese', $1)"
-
-# Fontes das buscas multi-tabela: (rótulo, tabela, expr ref, expr preview, expr documento FTS).
-# documento=None → usa a coluna tsv da tabela.
-_BUSCA_FONTES: tuple[tuple[str, str, str, str, str | None], ...] = (
-    ("eventos", "eventos", "codigo", "descricao", "descricao"),
-    ("campos_xsd", "campos_xsd", "evento_codigo || '.' || nome", "descricao", "descricao"),
-    ("regras", "regras", "nome", "descricao", "descricao"),
-    ("tabelas", "tabelas_dominio", "nome", "descricao", "descricao"),
-    ("enums", "enums", "nome", "descricao", "descricao"),
-    ("tipos", "tipos", "nome", "doc", "doc"),
-    ("mos", "mos_secoes", "evento_codigo || ' - ' || heading", "LEFT(conteudo, 200)", None),
-)
-
-
-def _build_fts_multi_sql() -> str:
-    parts = []
-    for label, table, ref, preview, doc in _BUSCA_FONTES:
-        tsv = "tsv" if doc is None else f"to_tsvector('portuguese', COALESCE({doc}, ''))"
-        parts.append(
-            f"SELECT '{label}' AS tabela, {ref} AS ref, {preview} AS preview,"
-            f" ts_rank({tsv}, {_TSQUERY}) AS score"
-            f" FROM {table} WHERE {tsv} @@ {_TSQUERY}"
-        )
-    union = "\n            UNION ALL\n            ".join(parts)
-    return f"""
-        WITH resultados AS (
-            {union}
-        )
-        SELECT tabela, ref, preview, score
-        FROM resultados
-        ORDER BY score DESC
-        LIMIT $2
-    """
-
-
-def _build_vetorial_multi_sql() -> str:
-    parts = [
-        f"SELECT '{label}' AS tabela, {ref} AS ref, {preview} AS preview,"
-        f" 1 - (embedding <=> $1::vector) AS score"
-        f" FROM {table} WHERE embedding IS NOT NULL"
-        for label, table, ref, preview, _doc in _BUSCA_FONTES
-    ]
-    union = "\n            UNION ALL\n            ".join(parts)
-    return f"""
-        WITH resultados AS (
-            {union}
-        )
-        SELECT tabela, ref, preview, score
-        FROM resultados
-        WHERE score > 0.2  -- threshold baixo, deixa RRF filtrar
-        ORDER BY score DESC
-        LIMIT $2
-    """
-
-
-_FTS_MULTI_SQL = _build_fts_multi_sql()
-_VETORIAL_MULTI_SQL = _build_vetorial_multi_sql()
 
 # CTE recursivo da cadeia de dependências. {de}/{para} definem a direção:
 # predecessores: segue destino→origem; dependentes: origem→destino.
@@ -195,25 +133,6 @@ def _to_enum(r: Row) -> EnumModel:
     )
 
 
-def _to_mos(r: Row) -> MosSecao:
-    return MosSecao(
-        evento_codigo=r["evento_codigo"],
-        parte=r["parte"],
-        heading=r["heading"],
-        conteudo=r["conteudo"],
-        ordem=r["ordem"],
-    )
-
-
-def _to_nt(r: Row) -> NTModel:
-    return NTModel(
-        nome=r["nome"],
-        titulo=r["titulo"],
-        data_publicacao=r["data_publicacao"],
-        conteudo=r["conteudo"],
-    )
-
-
 def _to_versao(r: Row) -> VersaoModel:
     return VersaoModel(
         versao=r["versao"], data_vigencia=r["data_vigencia"], changelog=r["changelog"]
@@ -223,7 +142,6 @@ def _to_versao(r: Row) -> VersaoModel:
 _CAMPO_COLS = "nome, tipo, ocorrencia, obrigatorio, parent, descricao, validacao, valores"
 _REGRA_COLS = "nome, descricao, eventos, campos, condicao"
 _TABELA_SUMMARY_COLS = "nome, descricao, jsonb_array_length(valores) AS count_valores"
-_MOS_COLS = "evento_codigo, parte, heading, conteudo, ordem"
 
 
 class EsocialRepository:
@@ -421,35 +339,6 @@ class EsocialRepository:
         """Retorna tipos com nome similar usando pg_trgm."""
         return await self._similares("tipos", "nome", nome, limit)
 
-    # --- MOS ---
-
-    async def get_mos(self, evento: str) -> list[MosSecao]:
-        """Retorna seções do MOS para um evento."""
-        rows = await self.db.query_all(
-            f"""
-            SELECT {_MOS_COLS}
-            FROM mos_secoes
-            WHERE UPPER(evento_codigo) = UPPER($1)
-            ORDER BY ordem, heading
-            """,
-            (evento,),
-        )
-        return [_to_mos(r) for r in rows]
-
-    async def busca_mos(self, query: str) -> list[MosSecao]:
-        """Busca FTS no conteúdo do MOS."""
-        rows = await self.db.query_all(
-            f"""
-            SELECT {_MOS_COLS}, ts_rank(tsv, {_TSQUERY}) AS rank
-            FROM mos_secoes
-            WHERE tsv @@ {_TSQUERY}
-            ORDER BY rank DESC
-            LIMIT 20
-            """,
-            (query,),
-        )
-        return [_to_mos(r) for r in rows]
-
     # --- Relações ---
 
     async def get_relacoes(self, evento: str) -> list[RelacaoModel]:
@@ -474,45 +363,6 @@ class EsocialRepository:
             predecessores=[r["codigo"] for r in pred_rows],
             dependentes=[r["codigo"] for r in dep_rows],
         )
-
-    # --- NTs ---
-
-    async def get_nt(self, nome: str) -> NTModel | None:
-        """Retorna nota técnica por nome (ex: NT-01-2024)."""
-        row = await self.db.query_one(
-            "SELECT nome, titulo, data_publicacao, conteudo FROM nts WHERE UPPER(nome) = UPPER($1)",
-            (nome,),
-        )
-        return _to_nt(row) if row else None
-
-    async def list_nts(self) -> list[NTSummary]:
-        """Lista todas as NTs ordenadas por data_publicacao desc."""
-        rows = await self.db.query_all(
-            """
-            SELECT nome, titulo, data_publicacao
-            FROM nts
-            ORDER BY data_publicacao DESC NULLS LAST, nome
-            """
-        )
-        return [NTSummary(**r) for r in rows]
-
-    async def busca_nts(self, query: str) -> list[NTModel]:
-        """Busca FTS nas NTs (nome + título)."""
-        rows = await self.db.query_all(
-            f"""
-            SELECT nome, titulo, data_publicacao, conteudo, ts_rank(tsv, {_TSQUERY}) AS rank
-            FROM nts
-            WHERE tsv @@ {_TSQUERY}
-            ORDER BY rank DESC
-            LIMIT 20
-            """,
-            (query,),
-        )
-        return [_to_nt(r) for r in rows]
-
-    async def get_nts_similares(self, nome: str, limit: int = 3) -> list[str]:
-        """Retorna NTs com nome similar usando pg_trgm."""
-        return await self._similares("nts", "nome", nome, limit)
 
     # --- Versões ---
 
@@ -551,69 +401,3 @@ class EsocialRepository:
         if not row or not row["changelog"]:
             return None
         return row["changelog"]
-
-    # --- Busca multi-tabela ---
-
-    async def busca_vetorial_multi(self, embedding: list[float], limit: int = 10) -> list[dict]:
-        """Busca por similaridade coseno em todas as tabelas com embedding."""
-        emb_str = "[" + ",".join(str(x) for x in embedding) + "]"
-        return await self.db.query_all(_VETORIAL_MULTI_SQL, (emb_str, limit))
-
-    async def busca_fts_multi(self, query: str, limit: int = 10) -> list[dict]:
-        """Busca FTS (plainto_tsquery) em todas as tabelas pesquisáveis."""
-        return await self.db.query_all(_FTS_MULTI_SQL, (query, limit))
-
-    async def busca_hibrida_v2(
-        self, query: str, embedding: list[float] | None, limit: int = 10
-    ) -> list[dict]:
-        """Busca híbrida: vetorial + FTS combinadas por Reciprocal Rank Fusion."""
-        if embedding:
-            fts_results, vec_results = await asyncio.gather(
-                self.busca_fts_multi(query, limit * 2),
-                self.busca_vetorial_multi(embedding, limit * 2),
-            )
-        else:
-            fts_results = await self.busca_fts_multi(query, limit * 2)
-            vec_results = []
-
-        return self._rrf_merge(fts_results, vec_results, k=60)[:limit]
-
-    @staticmethod
-    def _rrf_merge(fts: list[dict], vec: list[dict], k: int = 60) -> list[dict]:
-        """Reciprocal Rank Fusion: score = sum(1 / (k + rank)).
-
-        Combina rankings de FTS e vetorial dando peso igual a ambos.
-        Aceita 'tabela' ou 'modulo' como chave de identificação.
-        Item exibido: o do FTS (última ocorrência) e, se ausente, o do vetorial.
-        """
-        scores: dict[str, float] = {}
-        items: dict[str, dict] = {}
-
-        for is_fts, ranking in ((True, fts), (False, vec)):
-            for rank, item in enumerate(ranking, start=1):
-                tabela = item.get("tabela") or item.get("modulo") or "?"
-                key = f"{tabela}:{item['ref']}"
-                scores[key] = scores.get(key, 0) + 1 / (k + rank)
-                if is_fts:
-                    items[key] = item
-                else:
-                    items.setdefault(key, item)
-
-        sorted_keys = sorted(scores, key=scores.__getitem__, reverse=True)
-        return [{**items[x], "score": scores[x], "rrf_score": scores[x]} for x in sorted_keys]
-
-    # --- Sumário ---
-
-    async def get_sumario(self) -> dict[str, int]:
-        """Retorna contagem de eventos, regras, tabelas, enums e tipos."""
-        row = await self.db.query_one(
-            """
-            SELECT
-                (SELECT COUNT(*) FROM eventos) AS eventos,
-                (SELECT COUNT(*) FROM regras) AS regras,
-                (SELECT COUNT(*) FROM tabelas_dominio) AS tabelas,
-                (SELECT COUNT(*) FROM enums) AS enums,
-                (SELECT COUNT(*) FROM tipos) AS tipos
-            """
-        )
-        return row or {"eventos": 0, "regras": 0, "tabelas": 0, "enums": 0, "tipos": 0}

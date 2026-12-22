@@ -41,126 +41,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 SCHEMA_PATH = Path(__file__).parent.parent / "db" / "schema.sql"
-SCHEMA_PG11_FALLBACK = """
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
-CREATE TABLE IF NOT EXISTS eventos (
-    id SERIAL PRIMARY KEY,
-    codigo VARCHAR(10) NOT NULL UNIQUE,
-    descricao TEXT NOT NULL,
-    status VARCHAR(50),
-    prerequisitos JSONB DEFAULT '[]',
-    regras JSONB DEFAULT '[]',
-    relacoes JSONB DEFAULT '{}',
-    notas JSONB DEFAULT '[]',
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS regras (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    eventos JSONB DEFAULT '[]',
-    campos JSONB DEFAULT '[]',
-    condicao TEXT,
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS tabelas_dominio (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    valores JSONB NOT NULL,
-    eventos JSONB DEFAULT '[]',
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS enums (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    fonte VARCHAR(100),
-    valores JSONB NOT NULL,
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS tipos (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    doc TEXT,
-    base_type VARCHAR(50),
-    pattern VARCHAR(255),
-    min_length INTEGER,
-    max_length INTEGER,
-    length INTEGER,
-    enumerations JSONB DEFAULT '[]'
-);
-
-CREATE TABLE IF NOT EXISTS campos_xsd (
-    id SERIAL PRIMARY KEY,
-    evento_codigo VARCHAR(10) NOT NULL,
-    nome VARCHAR(100) NOT NULL,
-    tipo VARCHAR(50),
-    ocorrencia VARCHAR(20),
-    obrigatorio BOOLEAN,
-    parent VARCHAR(100),
-    descricao TEXT,
-    validacao TEXT,
-    valores JSONB DEFAULT '[]',
-    tsv TSVECTOR,
-    UNIQUE(evento_codigo, nome, parent)
-);
-
-CREATE TABLE IF NOT EXISTS mos_secoes (
-    id SERIAL PRIMARY KEY,
-    evento_codigo VARCHAR(10),
-    parte VARCHAR(50),
-    heading TEXT NOT NULL,
-    conteudo TEXT NOT NULL,
-    ordem INTEGER,
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS nts (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    titulo TEXT,
-    data_publicacao DATE,
-    conteudo JSONB,
-    tsv TSVECTOR
-);
-
-CREATE TABLE IF NOT EXISTS relacoes_eventos (
-    id SERIAL PRIMARY KEY,
-    evento_origem VARCHAR(10) NOT NULL,
-    evento_destino VARCHAR(10) NOT NULL,
-    tipo VARCHAR(50),
-    UNIQUE(evento_origem, evento_destino, tipo)
-);
-
-CREATE TABLE IF NOT EXISTS versoes (
-    id SERIAL PRIMARY KEY,
-    versao VARCHAR(20) NOT NULL UNIQUE,
-    data_vigencia DATE,
-    changelog JSONB
-);
-
-CREATE TABLE IF NOT EXISTS metadata (
-    chave VARCHAR(50) PRIMARY KEY,
-    valor JSONB NOT NULL,
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS embedding_cache (
-    id SERIAL PRIMARY KEY,
-    text_hash VARCHAR(64) NOT NULL UNIQUE,
-    embedding BYTEA NOT NULL,
-    model VARCHAR(100) NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-"""
-
-
 class MCPClient:
     """Simple MCP client for testing via STDIO."""
 
@@ -227,7 +107,7 @@ class MCPClient:
 def postgres_container():
     """Start PostgreSQL container."""
     container = PostgresContainer(
-        image="postgres:15",
+        image="pgvector/pgvector:pg16",
         username="test",
         password="test",
         dbname="test_esocial",
@@ -255,7 +135,7 @@ async def seeded_database(database_url: str):
     conn = await asyncpg.connect(database_url)
 
     # Create schema
-    await conn.execute(SCHEMA_PG11_FALLBACK)
+    await conn.execute(SCHEMA_PATH.read_text())
 
     # Seed test data
     await conn.execute("""
@@ -280,6 +160,19 @@ async def seeded_database(database_url: str):
         VALUES
             ('Tabela-01', 'Categorias de Trabalhadores', '[{"codigo": "101", "descricao": "Empregado Geral"}]', '["S-1200"]')
         ON CONFLICT (nome) DO NOTHING
+    """)
+
+    # Camada genérica: um documento com dois trechos e uma varredura concluída
+    await conn.execute("""
+        INSERT INTO fontes (id, url, tipo_doc, titulo)
+        VALUES (1, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/nt-08.pdf',
+                'nota_tecnica', 'Nota Técnica S-1.3 08/2026');
+        INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao)
+        VALUES (1, 1, repeat('a', 64), 1000, 'ok');
+        INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES
+            (1, 0, 'Página 1', 'Alteração no evento S-1200: novo grupo de remuneração do trabalhador.'),
+            (1, 1, 'Página 2', 'Ajuste na regra de validação do CPF no S-2200.');
+        INSERT INTO varreduras (status, finalizada_em, novos) VALUES ('concluida', NOW(), 1);
     """)
 
     await conn.close()
@@ -322,22 +215,22 @@ class TestMCPProtocol:
         tool_names = {t["name"] for t in tools}
 
         expected = {
-            "how_to_use",
-            "sumario",
+            "buscar",
+            "documento",
+            "status_base",
             "eventos",
             "xsd",
             "regras",
             "tabelas",
             "enums",
             "tipos",
-            "mos",
             "relacoes",
-            "nts",
             "versoes",
             "contexto",
-            "busca",
             "validar_xml",
         }
+        removidas = {"how_to_use", "sumario", "mos", "nts", "busca", "trigger_esocial_update", "esocial_sync_status"}
+        assert not (removidas & tool_names)
 
         for name in expected:
             assert name in tool_names, f"Missing tool: {name}"
@@ -356,23 +249,31 @@ class TestToolExecution:
     """Test tool execution via MCP protocol."""
 
     @pytest.mark.asyncio
-    async def test_how_to_use_no_params(self, mcp_client: MCPClient) -> None:
-        """how_to_use() returns tool list."""
-        result = await mcp_client.call_tool("how_to_use")
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        assert "sumario" in content.lower() or "eventos" in content.lower()
+    async def test_buscar_encontra_trecho_com_origem(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("buscar", {"consulta": "remuneração", "evento": "S1200"})
+        content = result[0]["text"]
+        assert "[1] Nota Técnica S-1.3 08/2026 (nota_tecnica)" in content
+        assert "«remuneração»" in content
+        assert "S-2200" not in content
 
     @pytest.mark.asyncio
-    async def test_sumario_returns_stats(self, mcp_client: MCPClient) -> None:
-        """sumario() returns statistics."""
-        result = await mcp_client.call_tool("sumario")
+    async def test_documento_le_texto_e_metadados(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("documento", {"id": 1})
+        content = result[0]["text"]
+        assert "Nota Técnica S-1.3 08/2026" in content
+        assert "## Página 2" in content and "CPF" in content
 
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        # Should contain numbers
-        assert any(char.isdigit() for char in content)
+    @pytest.mark.asyncio
+    async def test_documento_inexistente_e_erro(self, mcp_client: MCPClient) -> None:
+        with pytest.raises(RuntimeError, match="Não existe documento 999"):
+            await mcp_client.call_tool("documento", {"id": 999})
+
+    @pytest.mark.asyncio
+    async def test_status_base(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("status_base")
+        content = result[0]["text"]
+        assert "concluida" in content
+        assert "Documentos ativos: 1" in content
 
     @pytest.mark.asyncio
     async def test_eventos_list_mode(self, mcp_client: MCPClient) -> None:
@@ -497,5 +398,5 @@ class TestErrorHandling:
     async def test_special_characters_in_search(self, mcp_client: MCPClient) -> None:
         """Search handles special characters gracefully."""
         # Should not crash
-        result = await mcp_client.call_tool("busca", {"query": "test'; DROP TABLE eventos;--"})
+        result = await mcp_client.call_tool("buscar", {"consulta": "test'; DROP TABLE eventos;--"})
         assert len(result) > 0  # Should return something, even if empty results

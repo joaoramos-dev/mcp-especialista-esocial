@@ -129,7 +129,7 @@ async def update_table_embeddings(
 
 async def ensure_embedding_columns(conn: asyncpg.Connection) -> None:
     """Garante que colunas embedding existem nas tabelas."""
-    tables = ["eventos", "campos_xsd", "regras", "tabelas_dominio", "enums", "mos_secoes", "tipos"]
+    tables = ["eventos", "campos_xsd", "regras", "tabelas_dominio", "enums", "tipos"]
     
     for table in tables:
         # Verifica se coluna existe
@@ -185,7 +185,6 @@ async def main():
             ("tabelas_dominio", "id", "descricao"),
             ("enums", "id", "descricao"),
             ("tipos", "id", "doc"),
-            ("mos_secoes", "id", "conteudo"),
         ]
         
         print("\n📥 Gerando embeddings...\n")

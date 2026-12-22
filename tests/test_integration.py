@@ -123,14 +123,6 @@ class TestAdapterIntegration:
 class TestRepositoryIntegration:
     """Test EsocialRepository with real database."""
 
-    @pytest.mark.asyncio
-    async def test_repo_get_sumario_empty(self, repo: EsocialRepository) -> None:
-        """Sumário returns zeros when database is empty."""
-        result = await repo.get_sumario()
-        assert isinstance(result, dict)
-        # All counts should be 0 or exist
-        for key in ["eventos", "regras", "tabelas", "enums", "tipos"]:
-            assert key in result
 
     @pytest.mark.asyncio
     async def test_repo_list_eventos_empty(self, repo: EsocialRepository) -> None:
@@ -233,60 +225,6 @@ class TestRepositoryWithData:
         assert result.nome == "Tabela-01"
         assert len(result.valores) >= 1
 
-    @pytest.mark.asyncio
-    async def test_get_sumario_with_data(self, seeded_repo: EsocialRepository) -> None:
-        """Sumário returns correct counts with data."""
-        result = await seeded_repo.get_sumario()
-        assert result["eventos"] >= 1
-        assert result["regras"] >= 1
-        assert result["tabelas"] >= 1
-
-
-class TestFTSIntegration:
-    """Test FTS (Full-Text Search) with real database."""
-
-    @pytest.fixture
-    async def fts_repo(self, repo: EsocialRepository, adapter: PostgresAdapter) -> EsocialRepository:
-        """Repository with FTS-enabled data."""
-        # Insert evento with searchable content
-        await adapter.execute("""
-            INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (codigo) DO UPDATE SET descricao = $2
-        """, (
-            "S-1200",
-            "Remuneração do trabalhador vinculado ao RGPS",
-            "Ativo",
-            [], [], {}, [],
-        ))
-
-        # Insert MOS content
-        await adapter.execute("""
-            INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem)
-            VALUES ($1, $2, $3, $4, $5)
-            ON CONFLICT DO NOTHING
-        """, (
-            "S-1200",
-            "Parte 1",
-            "Informações gerais",
-            "Este evento registra a remuneração do trabalhador vinculado ao RGPS.",
-            1,
-        ))
-
-        return repo
-
-    @pytest.mark.asyncio
-    async def test_busca_fts_eventos(self, fts_repo: EsocialRepository) -> None:
-        """FTS search finds eventos by description."""
-        results = await fts_repo.busca_fts_multi("remuneração trabalhador", 10)
-        assert any(r["tabela"] == "eventos" and r["ref"] == "S-1200" for r in results)
-
-    @pytest.mark.asyncio
-    async def test_busca_mos(self, fts_repo: EsocialRepository) -> None:
-        """FTS search in MOS content."""
-        results = await fts_repo.busca_mos("remuneração trabalhador")
-        assert any(r.evento_codigo == "S-1200" for r in results)
-
 
 class TestCaseInsensitiveQueries:
     """Test case-insensitive queries."""
@@ -373,24 +311,11 @@ class TestRepositoryFullCoverage:
             " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             ("TS_cpfTrab", "CPF", "xs:string", r"\d{11}", 11, 11, 11, None),
         )
-        await ex(
-            "INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem) VALUES ($1, $2, $3, $4, $5)",
-            ("S-1200", "Parte 1", "Conceito", "Remuneração devida ao trabalhador.", 2),
-        )
-        await ex(
-            "INSERT INTO mos_secoes (evento_codigo, parte, heading, conteudo, ordem) VALUES ($1, $2, $3, $4, $5)",
-            ("S-1200", None, "Abertura", "Introdução ao evento.", 1),
-        )
         for origem, destino in [("S-1000", "S-2200"), ("S-2200", "S-1200")]:
             await ex(
                 "INSERT INTO relacoes_eventos (evento_origem, evento_destino, tipo) VALUES ($1, $2, 'predecessor')",
                 (origem, destino),
             )
-        await ex(
-            "INSERT INTO nts (nome, titulo, data_publicacao, conteudo) VALUES ($1, $2, $3, $4)",
-            ("NT-01-2024", "Ajustes de remuneração", date(2024, 3, 1), {"secoes": ["a"]}),
-        )
-        await ex("INSERT INTO nts (nome) VALUES ($1)", ("NT-02-2024",))
         await ex(
             "INSERT INTO versoes (versao, data_vigencia, changelog) VALUES ($1, $2, $3)",
             ("S-1.2", date(2024, 1, 1), None),
@@ -472,11 +397,6 @@ class TestRepositoryFullCoverage:
         assert [t.model_dump() for t in await full_repo.list_tipos()] == [{"nome": "TS_cpfTrab", "base_type": "xs:string"}]
         assert await full_repo.get_tipos_similares("cpfTrab") == ["TS_cpfTrab"]
 
-    async def test_mos(self, full_repo: EsocialRepository) -> None:
-        secoes = await full_repo.get_mos("s-1200")
-        assert [(s.heading, s.parte, s.ordem) for s in secoes] == [("Abertura", None, 1), ("Conceito", "Parte 1", 2)]
-        found = await full_repo.busca_mos("remuneração")
-        assert [s.heading for s in found] == ["Conceito"]
 
     async def test_relacoes(self, full_repo: EsocialRepository) -> None:
         rels = await full_repo.get_relacoes("S-2200")
@@ -488,15 +408,6 @@ class TestRepositoryFullCoverage:
         chain = await full_repo.get_relacoes_chain("S-1000")
         assert chain.dependentes == ["S-1200", "S-2200"]
 
-    async def test_nts(self, full_repo: EsocialRepository) -> None:
-        nt = await full_repo.get_nt("nt-01-2024")
-        assert nt.model_dump() == {
-            "nome": "NT-01-2024", "titulo": "Ajustes de remuneração",
-            "data_publicacao": date(2024, 3, 1), "conteudo": {"secoes": ["a"]},
-        }
-        assert [n.nome for n in await full_repo.list_nts()] == ["NT-01-2024", "NT-02-2024"]
-        assert [n.nome for n in await full_repo.busca_nts("remuneração")] == ["NT-01-2024"]
-        assert set(await full_repo.get_nts_similares("NT-0")) == {"NT-01-2024", "NT-02-2024"}
 
     async def test_versoes(self, full_repo: EsocialRepository) -> None:
         atual = await full_repo.get_versao_atual()
@@ -507,25 +418,4 @@ class TestRepositoryFullCoverage:
         assert await full_repo.get_diff_versoes("S-1.2", "s-1.3") == {"novos": ["infoRetif"]}
         assert await full_repo.get_diff_versoes("S-1.3", "S-1.2") is None
 
-    async def test_busca(self, full_repo: EsocialRepository) -> None:
-        fts = await full_repo.busca_fts_multi("remuneração", 10)
-        assert {(r["tabela"], r["ref"]) for r in fts} == {
-            ("eventos", "S-1200"), ("mos", "S-1200 - Conceito"),
-        }
-        assert set(fts[0]) == {"tabela", "ref", "preview", "score"}
 
-        emb = [0.0] * EMBEDDING_DIM
-        emb[0] = 1.0
-        vec = await full_repo.busca_vetorial_multi(emb, 5)
-        assert [(r["tabela"], r["ref"]) for r in vec] == [("eventos", "S-1000")]
-        assert vec[0]["score"] == pytest.approx(1.0)
-
-        hib = await full_repo.busca_hibrida_v2("remuneração", emb, 10)
-        assert {(r["tabela"], r["ref"]) for r in hib} == {
-            ("eventos", "S-1200"), ("mos", "S-1200 - Conceito"), ("eventos", "S-1000"),
-        }
-        assert all(r["score"] == r["rrf_score"] for r in hib)
-        assert len(await full_repo.busca_hibrida_v2("remuneração", None, 1)) == 1
-
-    async def test_sumario(self, full_repo: EsocialRepository) -> None:
-        assert await full_repo.get_sumario() == {"eventos": 3, "regras": 2, "tabelas": 1, "enums": 1, "tipos": 1}
