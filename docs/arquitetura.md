@@ -49,9 +49,25 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | # | Decisão |
 |---|---|
 | Q1 | Escopo: tudo que estiver sob `gov.br/esocial/`, exceto notícias. Segue apenas links dentro desse prefixo e baixa todo arquivo de documento encontrado (pdf, zip, xsd, wsdl, xlsx, html). Legislação externa e notícias ficam para uma fase futura, se fizerem falta. |
-| Q5 | Detecção de mudança por URL: checagem barata via `ETag`/`Last-Modified` e prova via SHA-256 do conteúdo. URL nova cria documento; conteúdo alterado cria **nova versão**; documento que sumiu do site é marcado como `retirado`, nunca apagado. |
+| Q5 | Detecção de mudança: **toda varredura baixa todos os arquivos e compara o SHA-256** do conteúdo (única garantia; ver nota abaixo). URL nova cria documento; hash diferente cria **nova versão**; documento que sumiu do site é marcado como `retirado`, nunca apagado. A data "Publicado em"/"Atualizado em" da página `/view` é guardada como metadado de publicação, não usada para decidir download. |
 | Q6 | Extração: texto de HTML, PDF com camada de texto, XSD, WSDL e XLSX. ZIP é aberto recursivamente, e cada arquivo interno vira um documento ligado ao ZIP de origem. PDF escaneado é registrado como `sem_texto` (metadados e hash), sem OCR na primeira fase. |
-| Q10 | Varredura diária. Falha por documento é isolada (registrada e retentada na próxima varredura). No máximo 1 req/s, `User-Agent` genérico do projeto, respeito ao `robots.txt`. Cada varredura grava um relatório: novos, alterados, retirados e falhas. |
+| Q10 | Varredura diária (download completo, ver Q5). Falha por documento é isolada (registrada e retentada na próxima varredura). No máximo 1 req/s, `User-Agent` genérico do projeto, respeito ao `robots.txt`. Cada varredura grava um relatório: novos, alterados, retirados e falhas. |
+
+**Fatos do gov.br que embasam a Q5** (levantados em 22/12/2026):
+
+- O servidor não envia `ETag`, `Last-Modified` nem `Digest`, e responde 403 a `HEAD`.
+- A API REST do Plone exige login (401) e o sitemap não é público (404/403).
+- Tamanho (via `GET` com `Range: bytes=0-0`) e data da página `/view` existem, mas são apenas indícios:
+  um arquivo corrigido pode manter tamanho e data. Por isso o hash, após download, é a prova.
+- Volume atual da página de documentação técnica: 52 arquivos, ~44 MB. O maior tem ~5 MB.
+
+**Regras do crawler:**
+
+- Ponto de partida: `https://www.gov.br/esocial/pt-br/documentacao-tecnica` e as demais seções de `/esocial/pt-br/`.
+- Segue apenas URLs de `www.gov.br` sob `/esocial/`. Ignora `/noticias`, buscas (`/search`, `@@search`)
+  e visões internas do Plone (`/view`, `folder_*`, `sendto_form` etc.), exceto quando lidas como metadado.
+- Normaliza URLs: força `https`, remove fragmento (`#...`) e barra final em arquivos (`.zip/` → `.zip`).
+- Leiautes publicados em HTML (`leiautes-esocial-versao-*/index.html`) são capturados como documentos, base do extrator da F4.
 
 ### Dados
 
