@@ -11,6 +11,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 USER_AGENT = "esocial-docs-crawler/1.0"
+MAX_REDIRECIONAMENTOS = 5
 
 
 @dataclass(frozen=True)
@@ -44,16 +45,20 @@ class HttpFetcher:
         user_agent: str = USER_AGENT,
         robots_url: str = "https://www.gov.br/robots.txt",
         timeout: float = 120.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._intervalo = intervalo
         self._user_agent = user_agent
         self._robots_url = robots_url
         self._robots: RobotFileParser | None = None
         self._ultimo = 0.0
+        # redirecionamentos seguidos à mão: só dentro do mesmo host (o gov.br às vezes
+        # redireciona para sistemas fora do escopo, como frontend.esocial.gov.br)
         self._client = httpx.AsyncClient(
             headers={"User-Agent": user_agent},
-            follow_redirects=True,
+            follow_redirects=False,
             timeout=timeout,
+            transport=transport,
         )
 
     async def _esperar_vez(self) -> None:
@@ -78,19 +83,33 @@ class HttpFetcher:
         robots = await self._carregar_robots()
         if not robots.can_fetch(self._user_agent, url):
             raise BloqueadoPorRobots(url)
-        await self._esperar_vez()
-        try:
-            r = await self._client.get(url)
-        except httpx.HTTPError as e:
-            raise ErroBusca(f"{type(e).__name__}: {e}") from e
-        if r.status_code >= 500 or r.status_code == 429:
-            raise ErroBusca(f"HTTP {r.status_code}")
-        return Resposta(
-            url_final=str(r.url),
-            status=r.status_code,
-            content_type=r.headers.get("content-type", ""),
-            conteudo=r.content,
-        )
+        atual = url
+        for _ in range(MAX_REDIRECIONAMENTOS + 1):
+            await self._esperar_vez()
+            try:
+                r = await self._client.get(atual)
+            except httpx.HTTPError as e:
+                raise ErroBusca(f"{type(e).__name__}: {e}") from e
+            if r.status_code >= 500 or r.status_code == 429:
+                raise ErroBusca(f"HTTP {r.status_code}")
+            if r.is_redirect and "location" in r.headers:
+                destino = str(r.url.join(r.headers["location"]))
+                if httpx.URL(destino).host != httpx.URL(url).host:
+                    # fora do host: devolve o redirecionamento sem segui-lo; o chamador decide
+                    return Resposta(
+                        url_final=destino, status=r.status_code, content_type="", conteudo=b""
+                    )
+                if not robots.can_fetch(self._user_agent, destino):
+                    raise BloqueadoPorRobots(destino)
+                atual = destino
+                continue
+            return Resposta(
+                url_final=str(r.url),
+                status=r.status_code,
+                content_type=r.headers.get("content-type", ""),
+                conteudo=r.content,
+            )
+        raise ErroBusca(f"mais de {MAX_REDIRECIONAMENTOS} redirecionamentos")
 
     async def close(self) -> None:
         await self._client.aclose()

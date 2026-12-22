@@ -60,7 +60,9 @@ def main() -> None:
     parser.add_argument("--intervalo", type=float, default=1.0, help="segundos entre requisições")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s"
+    )
     sys.exit(asyncio.run(_main(args)))
 
 

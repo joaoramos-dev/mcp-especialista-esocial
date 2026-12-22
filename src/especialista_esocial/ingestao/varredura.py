@@ -135,6 +135,8 @@ class _Varredura:
             if resposta.status in (404, 410):
                 sementes_ok &= url not in sementes_norm
                 continue  # some do site: será retirada se existia
+            if 300 <= resposta.status < 400:
+                continue  # redirecionamento para fora do host, não seguido pelo fetcher
             if resposta.status >= 400:
                 self.relatorio.falhas[url] = f"HTTP {resposta.status}"
                 await self._preservar(url)

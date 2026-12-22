@@ -45,6 +45,7 @@ class Extraido:
 
 
 def _limpar(texto: str) -> str:
+    texto = texto.replace("\x00", "")  # Postgres não aceita NUL em TEXT (visto em PDFs reais)
     linhas = (" ".join(linha.split()) for linha in texto.splitlines())
     return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
 

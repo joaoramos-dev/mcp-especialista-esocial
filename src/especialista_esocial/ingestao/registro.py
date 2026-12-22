@@ -23,6 +23,11 @@ class NovaVersao:
     trechos: list[Trecho]
 
 
+def _sem_nul(texto: str | None) -> str | None:
+    """Rede de segurança: Postgres recusa o byte NUL em colunas TEXT."""
+    return texto.replace("\x00", "") if texto else texto
+
+
 class Registro:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self.pool = pool
@@ -115,7 +120,7 @@ class Registro:
                 url,
                 tipo_doc,
                 origem_id,
-                titulo,
+                _sem_nul(titulo),
             )
             await conn.execute(
                 "UPDATE documentos_versao SET vigente = FALSE WHERE fonte_id = $1 AND vigente",
@@ -138,13 +143,16 @@ class Registro:
                 versao.caminho_original,
                 versao.publicado_em,
                 versao.status_extracao,
-                versao.erro,
+                _sem_nul(versao.erro),
             )
             await conn.execute("DELETE FROM trechos WHERE versao_id = $1", versao_id)
             if versao.trechos:
                 await conn.executemany(
                     "INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES ($1, $2, $3, $4)",
-                    [(versao_id, i, t.secao, t.texto) for i, t in enumerate(versao.trechos)],
+                    [
+                        (versao_id, i, _sem_nul(t.secao), _sem_nul(t.texto))
+                        for i, t in enumerate(versao.trechos)
+                    ],
                 )
             return fonte_id
 

@@ -163,3 +163,54 @@ def test_pasta_originais_enderecada_por_hash(tmp_path):
     assert rel == f"ab/cc/{sha}.pdf"
     assert pasta.salvar(sha, "pdf", b"ignorado") == rel  # idempotente
     assert pasta.ler(rel) == b"conteudo"
+
+
+class TestHttpFetcher:
+    """Regras de rede do fetcher real, com transporte simulado (sem rede)."""
+
+    @staticmethod
+    def _fetcher(rotas):
+        import httpx
+
+        from especialista_esocial.ingestao.fetcher import HttpFetcher
+
+        def responder(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/robots.txt"):
+                return httpx.Response(200, text="User-agent: *\nDisallow: /esocial/privado\n")
+            status, headers, corpo = rotas.get(url, (404, {}, b""))
+            return httpx.Response(status, headers=headers, content=corpo)
+
+        return HttpFetcher(intervalo=0, transport=httpx.MockTransport(responder))
+
+    async def test_segue_redirecionamento_no_mesmo_host(self):
+        f = self._fetcher({
+            f"{B}/a": (301, {"location": f"{B}/b"}, b""),
+            f"{B}/b": (200, {"content-type": "text/html"}, b"<p>ok</p>"),
+        })
+        r = await f.get(f"{B}/a")
+        assert (r.status, r.url_final, r.conteudo) == (200, f"{B}/b", b"<p>ok</p>")
+
+    async def test_nao_segue_redirecionamento_para_outro_host(self):
+        f = self._fetcher({f"{B}/sistema": (302, {"location": "https://frontend.esocial.gov.br/x"}, b"")})
+        r = await f.get(f"{B}/sistema")
+        assert r.status == 302 and r.url_final == "https://frontend.esocial.gov.br/x"
+
+    async def test_erro_de_servidor_vira_erro_busca(self):
+        from especialista_esocial.ingestao.fetcher import ErroBusca
+
+        f = self._fetcher({f"{B}/a": (503, {}, b"")})
+        with pytest.raises(ErroBusca):
+            await f.get(f"{B}/a")
+
+    async def test_respeita_robots(self):
+        from especialista_esocial.ingestao.fetcher import BloqueadoPorRobots
+
+        f = self._fetcher({})
+        with pytest.raises(BloqueadoPorRobots):
+            await f.get("https://www.gov.br/esocial/privado/x")
+
+
+def test_texto_com_nul_e_limpo():
+    r = extrair(f"{B}/a.txt", "", b"antes\x00depois")
+    assert r.secoes[0].texto == "antesdepois"
