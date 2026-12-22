@@ -1,0 +1,121 @@
+# Arquitetura — MCP Especialista eSocial
+
+> Status: **proposta aprovada, implementação não iniciada.**
+> Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
+> referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
+
+## 1. Visão
+
+Um servidor MCP que dá a agentes de IA acesso a **toda** a documentação pública do
+eSocial (leiautes, XSDs, MOS, Notas Técnicas, tabelas, manuais de desenvolvedor,
+web services, perguntas frequentes), sempre atualizada e com histórico de versões.
+
+- A **primeira varredura** captura tudo e popula o banco.
+- As **varreduras seguintes** detectam apenas o que é novo, alterado ou retirado, baixam
+  e ingerem só isso.
+- Toda resposta cita a fonte: documento, versão, seção e URL.
+
+## 2. Visão geral
+
+```text
+          gov.br/esocial/…  (fonte única de verdade)
+                 │
+   ┌─────────────▼──────────────┐   processo separado (CLI / cron diário)
+   │         Ingestão           │   ÚNICO módulo que escreve no banco
+   │ crawler → detecção de      │
+   │ mudança → originais →      │
+   │ extração de texto →        │
+   │ trechos → embeddings →     │
+   │ extratores estruturados    │
+   └─────────────┬──────────────┘
+                 │
+     PostgreSQL + pgvector        originais/ab/cd/<sha256>.<ext>
+                 │
+   ┌─────────────▼──────────────┐
+   │   Base de conhecimento     │   módulo de leitura (FTS + vetorial + estruturado)
+   └─────────────┬──────────────┘
+                 │
+   ┌─────────────▼──────────────┐
+   │      Servidor MCP          │   só leitura; 8 tools
+   └────────────────────────────┘
+```
+
+A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem dispara varreduras.
+
+## 3. Decisões
+
+### Escopo e captura
+
+| # | Decisão |
+|---|---|
+| Q1 | Escopo: tudo que estiver sob `gov.br/esocial/`, exceto notícias. Segue apenas links dentro desse prefixo e baixa todo arquivo de documento encontrado (pdf, zip, xsd, wsdl, xlsx, html). Legislação externa e notícias ficam para uma fase futura, se fizerem falta. |
+| Q5 | Detecção de mudança por URL: checagem barata via `ETag`/`Last-Modified` e prova via SHA-256 do conteúdo. URL nova cria documento; conteúdo alterado cria **nova versão**; documento que sumiu do site é marcado como `retirado`, nunca apagado. |
+| Q6 | Extração: texto de HTML, PDF com camada de texto, XSD, WSDL e XLSX. ZIP é aberto recursivamente, e cada arquivo interno vira um documento ligado ao ZIP de origem. PDF escaneado é registrado como `sem_texto` (metadados e hash), sem OCR na primeira fase. |
+| Q10 | Varredura diária. Falha por documento é isolada (registrada e retentada na próxima varredura). No máximo 1 req/s, `User-Agent` genérico do projeto, respeito ao `robots.txt`. Cada varredura grava um relatório: novos, alterados, retirados e falhas. |
+
+### Dados
+
+| # | Decisão |
+|---|---|
+| Q2 | Todas as versões de cada documento são mantidas, com marcação de vigência. |
+| Q3 | Duas camadas. **Genérica:** todo documento vira trechos pesquisáveis. **Estruturada:** extratores para fontes conhecidas (XSD → campos/tipos/enums; leiaute → regras/tabelas/relações). |
+| Q8 | Schema recriado. Camada genérica: `fontes`, `documentos_versao`, `trechos`. As tabelas estruturadas apontam para a versão do documento de origem (**proveniência**). `mos_secoes` e `nts` deixam de existir (viram documentos). `versoes` passa a ser derivada. |
+| Q9 | Originais guardados fora do banco, em pasta endereçada por hash (`originais/ab/cd/<sha256>.<ext>`). O banco guarda caminho e hash. Permite reprocessar versões antigas quando um extrator melhorar. Migra para S3 ou R2 sem mudar o desenho. |
+| Q11 | Trechos divididos pela estrutura do documento (títulos, numeração `3.2.1`), com o título da seção no contexto e tamanho máximo. Sem estrutura detectável, usa tamanho fixo com sobreposição. |
+| — | Embeddings: `nomic-embed-text`, 768 dimensões, via Ollama. A busca vetorial é **opcional**: sem Ollama, o sistema responde só por FTS. |
+
+### Execução e infraestrutura
+
+| # | Decisão |
+|---|---|
+| Q4 | A ingestão roda como processo separado (CLI agendada). O servidor MCP só lê. A tool pública que dispara varredura (`trigger_esocial_update`) é removida. |
+| Q7 | Por enquanto tudo roda localmente (`docker-compose`: Postgres + pgvector + Ollama). O desenho já prevê migrar para um servidor próprio (Postgres, Ollama e cron), com o servidor MCP acessando esse banco. |
+
+### Interface para o agente
+
+| # | Decisão |
+|---|---|
+| Q12 | 8 tools, no lugar das 17 atuais. `how_to_use` sai: a descrição de cada tool no MCP é a documentação. |
+
+| Tool | Para quê |
+|---|---|
+| `buscar(query, tipo_doc?, evento?, versao?)` | Busca híbrida nos trechos de toda a documentação |
+| `documento(id, secao?)` | Ler um documento ou seção inteira |
+| `evento(codigo, versao?)` | Ficha estruturada: campos, regras, tabelas usadas e documentos relacionados |
+| `campo(nome, evento?)` | Onde o campo aparece, com tipo, tamanho, enum e validação |
+| `dominio(nome)` | Tabelas de domínio, enums e tipos |
+| `mudancas(desde? \| de/para versão)` | O que entrou, mudou ou saiu |
+| `validar_xml(evento, xml, versao?)` | Valida contra o XSD da versão pedida, vindo da varredura |
+| `status_base()` | Última varredura, contagens e falhas |
+
+## 4. Plano de implementação
+
+| Fase | Entrega (funcionando de ponta a ponta) |
+|---|---|
+| **F1 — Base** | Schema novo; crawler; detecção de mudança; pasta de originais; extração de texto (HTML, PDF, ZIP); trechos com FTS; tools `buscar`, `documento` e `status_base` |
+| **F2 — Semântica** | Embeddings via Ollama; busca híbrida (RRF) |
+| **F3 — XSD** | Extrator estruturado (reaproveita `XSDParser`); tools `evento`, `campo`, `dominio`, `validar_xml` por versão |
+| **F4 — Leiaute** | Extrator de regras de validação, tabelas de domínio e relações entre eventos |
+| **F5 — Histórico e operação** | Tool `mudancas`; agendamento diário; deploy |
+
+**Transição (Q14):** cada tool antiga é removida quando a substituta estiver pronta, sem camada de compatibilidade.
+
+**XSDs do repo (Q15):** `xsd/` vira um subconjunto em `tests/fixtures/`; a varredura passa a ser a única fonte de verdade.
+
+## 5. Testes (Q16)
+
+- Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.
+- Os testes de ingestão e leitura rodam contra **Postgres real** (pgvector em container), não fakes.
+- Os testes das tools passam pela **interface MCP**, não pelas funções privadas de formatação.
+- Uma **varredura real manual** valida contra o site de verdade.
+
+## 6. Problemas do código atual que este desenho resolve
+
+| Problema | Resolução |
+|---|---|
+| 7 de 10 tabelas dependem de JSONs de outro projeto, fora deste repo | A varredura é a fonte de verdade (Q1) |
+| `relacoes_eventos` e `versoes` nunca são populadas | Versões derivadas do histórico (Q2/Q8); relações vêm do extrator do leiaute (F4) |
+| Dois caminhos de escrita (`ingest.py` e watcher), um deles com JSONB serializado duas vezes | Ingestão é o único módulo que escreve (Q4) |
+| XSDs fora do pacote; `validar_xml` quebra no container | XSD vem da varredura, por versão (Q15) |
+| 17 tools sobrepostas e manual `how_to_use` duplicado | 8 tools orientadas a tarefa (Q12) |
+| Tool pública dispara scraping e escrita | Servidor só lê (Q4) |
