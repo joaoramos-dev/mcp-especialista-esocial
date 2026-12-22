@@ -298,3 +298,18 @@ async def test_buscar_agrupa_trechos_identicos_de_copias(pool):
     assert len(achados) == 1
     assert achados[0].copias == 2
     assert "2027-01-18" in achados[0].url  # a cópia mais recente
+
+
+async def test_arquivo_inalterado_nao_e_extraido_de_novo(pool, originais, monkeypatch):
+    """Varredura diária barata: arquivo com o mesmo hash não passa pela extração."""
+    from especialista_esocial.ingestao import varredura as modulo
+
+    await _varrer(pool, originais, _site())
+    extraidos: list[str] = []
+    original = modulo.extrair
+    monkeypatch.setattr(modulo, "extrair", lambda url, ct, c: extraidos.append(url) or original(url, ct, c))
+
+    rel, _ = await _varrer(pool, originais, _site())
+    assert rel.novos == [] and rel.alterados == []
+    assert PDF not in extraidos and ZIP not in extraidos and CSV not in extraidos
+    assert BASE in extraidos  # páginas são extraídas para calcular o hash do texto

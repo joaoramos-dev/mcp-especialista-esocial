@@ -186,10 +186,11 @@ class _Varredura:
     ) -> list[tuple[str, str]]:
         """Grava uma URL (ou item de ZIP). Devolve os links a seguir (só páginas HTML)."""
         html = origem_id is None and _eh_html(url, content_type)
-        extraido = extrair(url, content_type, conteudo)
-        sha = _hash_texto(extraido) if html else hashlib.sha256(conteudo).hexdigest()
-        titulo = self.titulos_links.get(url) or extraido.titulo or escopo.nome_arquivo(url)
-        links = extraido.links if html else []
+        # página: o hash é do texto, então extrai antes; arquivo: hash dos bytes, e a
+        # extração (cara em PDFs e ZIPs) só acontece se o conteúdo for novo
+        extraido = extrair(url, content_type, conteudo) if html else None
+        sha = _hash_texto(extraido) if extraido else hashlib.sha256(conteudo).hexdigest()
+        links = extraido.links if extraido else []
 
         existente = await self.registro.fonte(url)
         if existente and existente["sha256"] == sha:
@@ -202,6 +203,9 @@ class _Varredura:
             self.vistos.update(await self.registro.marcar_filhos_vistos(existente["id"]))
             return links
 
+        if extraido is None:
+            extraido = extrair(url, content_type, conteudo)
+        titulo = self.titulos_links.get(url) or extraido.titulo or escopo.nome_arquivo(url)
         ext = escopo.extensao(url.split("!/", 1)[-1]) or ("html" if html else "")
         publicado_em = extraido.publicado_em
         if origem_id is None and not html:
