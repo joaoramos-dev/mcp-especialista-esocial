@@ -86,8 +86,9 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
   de ZIPs) recebem o mesmo vetor; na base real, cerca de 289 mil trechos são 137 mil textos distintos.
 - Prefixos do nomic-embed-text: `search_document:` na indexação, `search_query:` na consulta.
 - `buscar` funde duas listas de 60 candidatos (textual e vetorial) por RRF (k = 60), já agrupadas por conteúdo.
-  Candidatos vetoriais com distância de cosseno acima de 0,5 são descartados (`BUSCA_DISTANCIA_MAXIMA`), para a
-  busca não completar o resultado com trechos sem relação. O valor deve ser calibrado com consultas reais.
+  Candidatos vetoriais com distância de cosseno acima de 0,35 são descartados (`BUSCA_DISTANCIA_MAXIMA`), para a
+  busca não completar o resultado com trechos sem relação. Calibrado na base real: consultas pertinentes ficam
+  entre 0,17 e 0,30; "receita de bolo de chocolate" fica acima de 0,38.
 - Filtros (tipo, evento, retirados) valem nas duas listas; o HNSW usa `iterative_scan` para não perder candidatos filtrados.
 - Sem embedder, sem embeddings na base ou com o Ollama fora do ar, `buscar` responde só pela textual e diz isso no resultado.
 

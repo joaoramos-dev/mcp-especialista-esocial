@@ -24,6 +24,9 @@ from especialista_esocial.ingestao.embeddings import gerar_embeddings
 
 SCHEMA = (Path(__file__).parent.parent / "db" / "schema.sql").read_text()
 
+# O corte padrão é calibrado para o nomic-embed-text; o saco de palavras do fake dá distâncias maiores
+CORTE_FAKE = 0.6
+
 
 # --- Sem banco -------------------------------------------------------------
 
@@ -186,7 +189,7 @@ async def test_ollama_fora_do_ar_interrompe_sem_perder_o_feito(pool):
 async def test_busca_hibrida_acha_o_que_a_textual_perde(pool):
     await gerar_embeddings(pool, FakeEmbedder())
     base_textual = BaseDocumentos(pool)
-    base_hibrida = BaseDocumentos(pool, FakeEmbedder())
+    base_hibrida = BaseDocumentos(pool, FakeEmbedder(), distancia_maxima=CORTE_FAKE)
 
     # sem acento: o stemmer português não casa "ferias" com "férias", o vetor (sem acento) casa
     textual = await base_textual.buscar("ferias do trabalhador")
@@ -200,7 +203,7 @@ async def test_busca_hibrida_acha_o_que_a_textual_perde(pool):
 @docker_necessario
 async def test_busca_hibrida_respeita_filtros_e_agrupa_copias(pool):
     await gerar_embeddings(pool, FakeEmbedder())
-    base = BaseDocumentos(pool, FakeEmbedder())
+    base = BaseDocumentos(pool, FakeEmbedder(), distancia_maxima=CORTE_FAKE)
 
     so_nt = await base.buscar("trabalhador", tipo_doc="nota_tecnica")
     assert [a.fonte_id for a in so_nt.achados] == [2]
@@ -218,6 +221,13 @@ async def test_vizinho_distante_nao_entra_no_resultado(pool):
     assert [a.tipo_doc for a in busca.achados] == ["xsd"]
     tudo = await BaseDocumentos(pool, FakeEmbedder(), distancia_maxima=2.0).buscar("indRetif")
     assert len(tudo.achados) == 3
+
+
+@docker_necessario
+async def test_consulta_sem_relacao_nao_traz_nada_e_nao_avisa_falta_de_embeddings(pool):
+    await gerar_embeddings(pool, FakeEmbedder())
+    busca = await BaseDocumentos(pool, FakeEmbedder()).buscar("receita de bolo de chocolate")
+    assert (busca.modo, busca.aviso, busca.achados) == ("hibrida", None, [])
 
 
 @docker_necessario

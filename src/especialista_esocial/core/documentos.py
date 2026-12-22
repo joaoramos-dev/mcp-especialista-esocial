@@ -24,8 +24,9 @@ CANDIDATOS = 60  # por lista (textual e vetorial), antes da fusão
 RRF_K = 60
 # A busca vetorial sempre devolve "os mais próximos", mesmo sem relação com a consulta.
 # Candidatos além desta distância de cosseno (0 = idêntico, 2 = oposto) são descartados.
-# Valor inicial para nomic-embed-text, a calibrar com consultas reais (BUSCA_DISTANCIA_MAXIMA).
-DISTANCIA_MAXIMA = float(os.environ.get("BUSCA_DISTANCIA_MAXIMA", "0.5"))
+# Calibrado com nomic-embed-text na base real: consultas pertinentes ficam entre 0,17 e 0,30;
+# uma consulta sem relação com o eSocial ("receita de bolo") fica acima de 0,38.
+DISTANCIA_MAXIMA = float(os.environ.get("BUSCA_DISTANCIA_MAXIMA", "0.35"))
 
 # Filtros comuns às duas buscas: versão vigente, tipo, evento citado e situação da fonte.
 # $2 tipo_doc, $3 evento, $4 incluir_retirados
@@ -199,6 +200,9 @@ class BaseDocumentos:
             vistos.setdefault(r["conteudo_md5"])
         return list(vistos)[:CANDIDATOS]
 
+    async def _tem_embeddings(self) -> bool:
+        return await self.pool.fetchval("SELECT EXISTS (SELECT 1 FROM trechos WHERE embedding IS NOT NULL)")
+
     async def buscar(
         self,
         consulta: str,
@@ -227,9 +231,10 @@ class BaseDocumentos:
             except ErroEmbedding as e:
                 logger.warning("Busca semântica indisponível: %s", e)
                 aviso = "serviço de embeddings indisponível"
-            if not vetorial and aviso is None:
+            # lista vetorial vazia com a busca semântica funcionando: nada próximo o bastante
+            if not vetorial and aviso is None and not await self._tem_embeddings():
                 aviso = "a base ainda não tem embeddings"
-        modo = "hibrida" if vetorial else "textual"
+        modo = "textual" if aviso else "hibrida"
 
         ranking = rrf([textual, vetorial] if vetorial else [textual])[:limite]
         if not ranking:
