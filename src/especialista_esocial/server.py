@@ -28,6 +28,7 @@ from especialista_esocial.tools import (
     register_leiaute,
     register_mudancas,
 )
+from especialista_esocial.tools.schema import SchemaCompacto
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -73,13 +74,10 @@ server = FastMCP(
     name="esocial-knowledge",
     version=VERSAO,
     instructions=(
-        "Especialista na documentação oficial do eSocial (gov.br): leiautes, MOS, notas técnicas, "
-        "notas orientativas, XSDs e manuais. Comece por buscar(); leia com documento(). "
-        "Para a estrutura do XML (campos, tipos, valores permitidos, dependências entre eventos) use "
-        "evento(), campo() e dominio(); regras de validação com regra(); tabelas de domínio (categorias, "
-        "naturezas de rubrica, motivos...) com tabela(); para conferir um XML, validar_xml(). "
-        "O que mudou no site ou entre versões da norma: mudancas(). "
-        "status_base() diz quando a base foi atualizada."
+        "Documentação oficial do eSocial (gov.br), de todas as versões desde o leiaute 2.0. "
+        "Estrutura do XML: evento(), campo(), dominio(); regras: regra(); tabelas do leiaute: tabela(); "
+        "conferir XML: validar_xml(); texto livre: buscar() e documento(); o que mudou: mudancas(). "
+        "`versao` e `data` escolhem o pacote (padrão: o em produção hoje; data futura = pacote programado)."
     ),
     lifespan=lifespan,
 )
@@ -113,6 +111,7 @@ register_documentacao(server, get_base)
 register_esquemas(server, get_esquemas, get_leiaute)
 register_leiaute(server, get_leiaute)
 register_mudancas(server, get_mudancas)
+server.add_transform(SchemaCompacto())
 
 
 class TokenFixo(TokenVerifier):

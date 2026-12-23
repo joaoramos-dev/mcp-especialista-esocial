@@ -213,35 +213,27 @@ def register_mudancas(server: FastMCP, get_mudancas: Callable[[], BaseMudancas])
         desde: Annotated[
             str | None,
             Field(
-                description="AAAA-MM-DD: lista o que entrou, mudou ou saiu do site do eSocial desde essa data. "
-                "Sem `desde`, compara a norma entre dois pacotes."
+                description="AAAA-MM-DD: documentos que entraram, mudaram ou saíram do site desde então"
             ),
         ] = None,
         tipo_doc: Annotated[
-            str | None, Field(description="Com `desde`: só documentos deste tipo (nota_tecnica, leiaute, xsd...)")
+            str | None, Field(description="Com `desde`: só este tipo de documento")
         ] = None,
         evento: Annotated[
-            str | None, Field(description="Na comparação da norma: detalha só este evento, ex.: 'S-1200'")
+            str | None, Field(description="Detalha só este evento")
         ] = None,
         versao: _Versao = None,
         data: _Data = None,
         de_versao: Annotated[
             str | None,
-            Field(description="Versão do leiaute do lado antigo, ex.: 'S-1.2'. Padrão: o pacote anterior."),
+            Field(description="Leiaute do lado antigo; padrão: o pacote anterior"),
         ] = None,
         de_data: Annotated[
-            str | None, Field(description="Data AAAA-MM-DD do lado antigo: o pacote em produção nessa data")
+            str | None, Field(description="Data do lado antigo")
         ] = None,
         parte: Annotated[int, Field(description="Parte da resposta, quando ela é longa", ge=1)] = 1,
     ) -> str:
-        """O que mudou no eSocial.
-
-        Com `desde`: documentos novos, alterados e retirados do site (notas técnicas, leiautes, XSDs,
-        manuais...) desde a data. Sem `desde`: diferenças da norma entre dois pacotes (o de `versao`/`data`,
-        padrão hoje, contra o de `de_versao`/`de_data`, padrão o anterior): eventos novos e removidos,
-        campos incluídos, excluídos e alterados (ocorrência, tipo, tamanho, valores, validação), regras
-        novas, removidas e com texto alterado, e códigos novos ou alterados nas tabelas.
-        """
+        """O que mudou: no site (`desde`) ou na norma entre dois pacotes (eventos, campos, regras, tabelas)."""
         base = get_mudancas()
         try:
             if desde:

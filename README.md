@@ -144,7 +144,7 @@ uv run python -m especialista_esocial.ingestao --agendar 03:17 --agora -v
 
 | Tool | Para quê |
 |---|---|
-| `buscar(consulta, tipo_doc?, evento?)` | Busca híbrida (textual + semântica) em toda a documentação capturada; devolve trechos com o documento de origem |
+| `buscar(consulta, tipo_doc?, evento?, limite?)` | Busca híbrida (textual + semântica) em toda a documentação capturada; devolve trechos com o documento de origem, juntando o mesmo parágrafo de documentos diferentes |
 | `documento(id, secao?, parte?, versao?)` | Lê um documento: metadados, versões, itens (se for ZIP) e texto |
 | `status_base()` | Última varredura (novos, alterados, retirados, falhas) e documentos por tipo |
 | `evento(codigo?, grupo?, versao?, data?, historico?)` | Sem código, lista os eventos do pacote. Com código, mostra a árvore de campos do XSD (ocorrência, tipo, tamanho, valores), as regras, de quais eventos depende e quais o citam, as tabelas do leiaute usadas, as versões em que o evento existe e o próximo pacote programado. Com `grupo`, detalha cada campo do grupo. Com `historico`, a linha do tempo: em que pacotes o evento entrou, mudou (campos que entraram, saíram, mudaram de grupo ou foram alterados) e saiu |

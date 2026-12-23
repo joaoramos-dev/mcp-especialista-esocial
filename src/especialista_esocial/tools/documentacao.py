@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated
 
@@ -13,7 +14,38 @@ from especialista_esocial.ingestao.xsd import ordem_versao
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-    from especialista_esocial.core.documentos import BaseDocumentos, Documento, Status
+    from especialista_esocial.core.documentos import Achado, BaseDocumentos, Documento, Status
+
+
+URL_BASE = "https://www.gov.br/esocial/pt-br/"
+IGUAIS_LISTADOS = 3
+
+
+def _curto(texto: str, maximo: int) -> str:
+    return texto if len(texto) <= maximo else texto[: maximo - 1].rstrip() + "…"
+
+
+def _agrupar_iguais(achados: list[Achado]) -> list[list[Achado]]:
+    """Agrupa achados cujo recorte começa igual: o mesmo parágrafo em versões diferentes de um documento."""
+    grupos: dict[str, list[Achado]] = {}
+    for a in achados:
+        chave = re.sub(r"\W+", "", a.trecho.lower())[:80]
+        grupos.setdefault(chave, []).append(a)
+    # o grupo fica na posição do mais relevante, e mostra primeiro a versão mais recente do documento
+    return [sorted(g, key=lambda a: _recencia(a.url), reverse=True) for g in grupos.values()]
+
+
+def _recencia(url: str) -> tuple[int, ...]:
+    """Ordem aproximada de versão pelo nome do arquivo: mos-s-1-3-…-12-2026 > mos-s-1-1 > mos-2-5."""
+    nome = url.lower().rsplit("/", 1)[-1]
+    if m := re.search(r"s-?(\d)-(\d)", nome):
+        versao = (1, int(m[1]), int(m[2]))
+    elif m := re.search(r"(?<!\d)2-(\d)", nome):
+        versao = (0, 2, int(m[1]))
+    else:
+        versao = (-1, 0, 0)
+    no = re.findall(r"(\d{2})-(\d{4})", nome)
+    return (*versao, *((int(no[-1][1]), int(no[-1][0])) if no else (0, 0)))
 
 
 def _data(d) -> str:
@@ -130,43 +162,42 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
         tipo_doc: Annotated[
             str | None,
             Field(
-                description="Filtra por tipo: nota_tecnica, nota_orientativa, mos, manual, leiaute, xsd, wsdl, "
-                "pacote_comunicacao, faq, legislacao, pagina, arquivo. status_base() mostra os tipos existentes."
+                description="nota_tecnica, nota_orientativa, mos, manual, leiaute, xsd, faq, legislacao, pagina..."
             ),
         ] = None,
         evento: Annotated[str | None, Field(description="Só trechos que citam o evento, ex.: S-1200")] = None,
         incluir_retirados: Annotated[bool, Field(description="Inclui documentos que saíram do site")] = False,
-        limite: Annotated[int, Field(ge=1, le=30)] = 10,
+        limite: Annotated[int, Field(ge=1, le=30)] = 6,
     ) -> str:
-        """Busca (textual + semântica) em toda a documentação do eSocial capturada do gov.br (manuais, MOS, notas técnicas,
-        notas orientativas, leiautes, XSDs, WSDLs, perguntas frequentes e páginas do site).
-
-        Devolve trechos com o documento de origem. Use documento(id) para ler o documento ou a seção inteira.
-        """
+        """Busca em toda a documentação do eSocial (manuais, MOS, NTs, NOs, leiautes, FAQ, páginas)."""
         consulta = consulta.strip()
         if not consulta:
             raise ToolError("Informe a consulta.")
         base = get_base()
-        busca = await base.buscar(consulta, tipo_doc, evento, incluir_retirados, limite)
-        achados = busca.achados
+        # pede folga: trechos iguais em documentos diferentes (versões do MOS, do manual) viram um só
+        busca = await base.buscar(consulta, tipo_doc, evento, incluir_retirados, 30)
+        grupos = _agrupar_iguais(busca.achados)[:limite]
+        achados = [g[0] for g in grupos]
         rodape = "" if busca.modo == "hibrida" else f"\n(Busca só textual: {busca.aviso}.)"
         if not achados:
             dica = ""
             if tipo_doc and tipo_doc not in await base.tipos_doc():
                 dica = f" O tipo '{tipo_doc}' não existe na base; veja status_base()."
             return f"Nada encontrado para '{consulta}'.{dica} Tente termos mais gerais ou sem filtros.{rodape}"
-        linhas = [f"{len(achados)} trechos para '{consulta}':"]
-        for a in achados:
+        linhas = [f"{len(achados)} trechos para '{consulta}' (URLs relativas a {URL_BASE}):"]
+        for a, *iguais in grupos:
+            secao = f" · {_curto(a.secao, 70)}" if a.secao else ""
+            copias = f" (+{a.copias - 1} cópias)" if a.copias > 1 else ""
             linhas.append("")
-            linhas.append(f"[{a.fonte_id}] {a.titulo} ({a.tipo_doc})")
-            if a.secao:
-                linhas.append(f"  Seção: {a.secao}")
+            linhas.append(f"[{a.fonte_id}] {_curto(a.titulo, 90)} ({a.tipo_doc}){secao}")
             linhas.append(f"  {a.trecho}")
-            linhas.append(f"  {a.url}")
-            if a.copias > 1:
-                linhas.append(f"  (o mesmo trecho está em mais {a.copias - 1} documentos)")
+            linhas.append(f"  {a.url.removeprefix(URL_BASE)}{copias}")
+            for i in iguais[:IGUAIS_LISTADOS]:
+                linhas.append(f"  também em [{i.fonte_id}] {i.url.removeprefix(URL_BASE)}")
+            if len(iguais) > IGUAIS_LISTADOS:
+                linhas.append(f"  e em mais {len(iguais) - IGUAIS_LISTADOS} documento(s)")
         linhas.append("")
-        linhas.append("→ documento(id=<n>, secao='<título>') para ler a seção inteira")
+        linhas.append("→ documento(id, secao='<título>') lê a seção inteira")
         return "\n".join(linhas) + rodape
 
     @server.tool(annotations={"readOnlyHint": True})
@@ -176,10 +207,7 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
         parte: Annotated[int, Field(ge=1, description="Para documentos longos, a parte a ler")] = 1,
         versao: Annotated[int | None, Field(description="Id de uma versão antiga; padrão: a vigente")] = None,
     ) -> str:
-        """Lê um documento da base: metadados, histórico de versões, itens (se for ZIP) e o texto.
-
-        Documentos longos vêm em partes; use `secao` para ir direto ao ponto.
-        """
+        """Lê um documento: metadados, versões capturadas e o texto, em partes; `secao` vai direto ao ponto."""
         doc = await get_base().documento(id, secao=secao, parte=parte, versao_id=versao)
         if doc is None:
             alvo = f"versão {versao} do documento {id}" if versao else f"documento {id}"
@@ -188,6 +216,5 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
 
     @server.tool(annotations={"readOnlyHint": True})
     async def status_base() -> str:
-        """Estado da base: última varredura do gov.br (novos, alterados, retirados, falhas)
-        e quantos documentos existem por tipo."""
+        """Última varredura do gov.br e documentos por tipo."""
         return _formatar_status(await get_base().status())

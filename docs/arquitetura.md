@@ -196,6 +196,24 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | Evento ausente | Cada pacote traz todos os eventos da versão; evento ausente num pacote foi retirado daquele leiaute, e os campos dele saem junto. |
 | Tools | `campo(historico=True)` e `evento(codigo, historico=True)`, sem tool nova (cada tool custa contexto em todo turno). Sem `historico`, `campo` termina com uma linha de resumo da linha do tempo; campo que não existe na vigência pedida responde com a linha do tempo em vez de erro. Ocorrências com a mesma história em eventos diferentes são agrupadas. Com `evento`, o `de` padrão de `mudancas` passou a ser o último pacote em que aquele evento mudou. |
 
+### 4.5 Respostas enxutas (custo em tokens)
+
+Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, `evento`, `campo`, `regra`, `tabela`, `mudancas`, `status_base`), em caracteres (~4 por token):
+
+| O quê | Antes | Depois |
+|---|---|---|
+| Descrições e schemas das tools (pago em todo turno) | 11.854 | 6.592 (−44%) |
+| `buscar` (3 consultas) | 17.584 | 9.698 (−45%) |
+| `evento` (4 fichas) | 35.123 | 27.979 (−20%) |
+| Conjunto inteiro | 80.640 | 65.610 (−19%) |
+
+| Tema | Decisão |
+|---|---|
+| Schema anunciado | `tools/schema.py` (`SchemaCompacto`, um `Transform` da FastMCP) tira `anyOf [tipo, null]`, `default: null`, `title` e `additionalProperties` do schema que vai ao cliente. A validação continua na assinatura das funções, no servidor. |
+| Descrições | Uma frase por tool. O que vale para todas (`versao` e `data` escolhem o pacote; data futura = pacote programado) fica uma vez nas instruções do servidor. |
+| `buscar` | 6 resultados por padrão (antes 10), recorte de até 2×35 palavras sem marcadores «», URL relativa a `https://www.gov.br/esocial/pt-br/` (dita uma vez no cabeçalho, então a resposta continua citando a URL). O mesmo parágrafo em documentos diferentes (versões do MOS, do Manual do Desenvolvedor) vira um resultado, com a versão mais recente primeiro e até 3 "também em [id] url". Por isso a busca pede 30 candidatos e mostra os 6 primeiros grupos: na consulta "afastamento temporário por doença prazo de envio", os 6 resultados cobrem 30 documentos. |
+| Ficha do `evento` | As regras viram contagem + `regra(evento=...)`; as versões viram "existe em N leiautes, desde o X" + `historico=True`; descrições de valores na árvore cortadas em 40 caracteres (só os códigos quando o corte as deixaria iguais); descrição de grupo em 55; o padrão `.*[^\s].*` ("não vazio"), presente em quase todo campo texto, não aparece. O detalhe completo continua em `campo()` e `evento(grupo=...)`. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.

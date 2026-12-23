@@ -70,7 +70,7 @@ _DETALHES_SQL = f"""
         SELECT DISTINCT ON (conteudo_md5) * FROM copias ORDER BY conteudo_md5, url DESC
     )
     SELECT e.*, ts_headline('portuguese', e.texto, websearch_to_tsquery('portuguese', $1),
-               'StartSel=«, StopSel=», MaxWords=45, MinWords=20, MaxFragments=2, FragmentDelimiter= … ')
+               'StartSel="", StopSel="", MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter= … ')
                AS trecho
     FROM escolhidas e
 """
@@ -85,7 +85,7 @@ class Achado:
     url: str
     tipo_doc: str
     secao: str
-    trecho: str  # com os termos encontrados entre «»
+    trecho: str  # recorte do texto em volta dos termos encontrados
     relevancia: float
     copias: int = 1  # documentos com este mesmo trecho (arquivos repetidos em ZIPs)
 

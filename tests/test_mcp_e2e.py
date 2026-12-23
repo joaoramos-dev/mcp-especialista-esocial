@@ -170,6 +170,19 @@ async def seeded_database(database_url: str):
         INSERT INTO varreduras (status, finalizada_em, novos) VALUES ('concluida', NOW(), 1);
     """)
 
+    # O mesmo parágrafo em duas versões do MOS (seções diferentes, então trechos diferentes na base)
+    await conn.execute("""
+        INSERT INTO fontes (id, url, tipo_doc, titulo) VALUES
+            (4, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-2.pdf', 'mos', 'MOS S-1.2'),
+            (5, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-3-consolidada-ate-a-no-s-1-3-13-2026.pdf',
+             'mos', 'MOS S-1.3');
+        INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao) VALUES
+            (4, 4, repeat('d', 64), 10, 'ok'), (5, 5, repeat('e', 64), 10, 'ok');
+        INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES
+            (4, 0, 'Página 200', 'Prazo de envio do afastamento temporário: até o 16º dia da ocorrência.'),
+            (5, 0, 'Página 256', 'Prazo de envio do afastamento temporário: até o 16º dia da ocorrência.');
+    """)
+
     await conn.close()
     return database_url
 
@@ -231,6 +244,15 @@ class TestMCPProtocol:
             assert name in tool_names, f"Missing tool: {name}"
 
     @pytest.mark.asyncio
+    async def test_schema_anunciado_e_compacto(self, mcp_client: MCPClient) -> None:
+        """Opcionais aparecem só com o tipo: sem anyOf/null, que custariam tokens em todo turno."""
+        tools = {t["name"]: t for t in await mcp_client.list_tools()}
+        texto = json.dumps([t["inputSchema"] for t in tools.values()])
+        assert "anyOf" not in texto and '"default": null' not in texto
+        assert tools["campo"]["inputSchema"]["properties"]["evento"]["type"] == "string"
+        assert tools["campo"]["inputSchema"]["required"] == ["nome"]
+
+    @pytest.mark.asyncio
     async def test_tools_have_descriptions(self, mcp_client: MCPClient) -> None:
         """All tools have descriptions."""
         tools = await mcp_client.list_tools()
@@ -248,8 +270,19 @@ class TestToolExecution:
         result = await mcp_client.call_tool("buscar", {"consulta": "remuneração", "evento": "S1200"})
         content = result[0]["text"]
         assert "[1] Nota Técnica S-1.3 08/2026 (nota_tecnica)" in content
-        assert "«remuneração»" in content
+        assert "remuneração" in content
+        assert "(URLs relativas a https://www.gov.br/esocial/pt-br/)" in content
+        assert "\n  documentacao-tecnica/manuais/nt-08.pdf" in content
         assert "S-2200" not in content
+
+    @pytest.mark.asyncio
+    async def test_buscar_junta_o_mesmo_trecho_de_documentos_diferentes(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("buscar", {"consulta": "afastamento temporário"})
+        content = result[0]["text"]
+        assert content.startswith("1 trechos para")
+        # a versão mais recente do MOS vem primeiro; a outra é citada com id e URL
+        assert "[5] MOS S-1.3 (mos) · Página 256" in content
+        assert "  também em [4] documentacao-tecnica/manuais/mos-s-1-2.pdf" in content
 
     @pytest.mark.asyncio
     async def test_documento_le_texto_e_metadados(self, mcp_client: MCPClient) -> None:
@@ -268,7 +301,7 @@ class TestToolExecution:
         result = await mcp_client.call_tool("status_base")
         content = result[0]["text"]
         assert "concluida" in content
-        assert "Documentos ativos: 3" in content
+        assert "Documentos ativos: 5" in content
         assert "Anexos do leiaute estruturados (regra, tabela): 2 documentos, versões S-1.3" in content
 
     @pytest.mark.asyncio
