@@ -175,12 +175,15 @@ async def seeded_database(database_url: str):
         INSERT INTO fontes (id, url, tipo_doc, titulo) VALUES
             (4, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-2.pdf', 'mos', 'MOS S-1.2'),
             (5, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-3-consolidada-ate-a-no-s-1-3-13-2026.pdf',
-             'mos', 'MOS S-1.3');
+             'mos', 'MOS S-1.3'),
+            (6, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-2-5.pdf', 'mos', 'MOS 2.5');
         INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao) VALUES
-            (4, 4, repeat('d', 64), 10, 'ok'), (5, 5, repeat('e', 64), 10, 'ok');
+            (4, 4, repeat('d', 64), 10, 'ok'), (5, 5, repeat('e', 64), 10, 'ok'), (6, 6, repeat('f', 64), 10, 'ok');
         INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES
             (4, 0, 'Página 200', 'Prazo de envio do afastamento temporário: até o 16º dia da ocorrência.'),
-            (5, 0, 'Página 256', 'Prazo de envio do afastamento temporário: até o 16º dia da ocorrência.');
+            (5, 0, 'Página 256', 'Prazo de envio do afastamento temporário: até o 16º dia da ocorrência.'),
+            -- texto antigo que casa mais com a consulta: sem priorizar a versão atual, viria primeiro
+            (6, 0, 'Afastamento temporário', 'O afastamento temporário deve ser enviado no prazo; afastamento temporário.');
     """)
 
     await conn.close()
@@ -279,10 +282,17 @@ class TestToolExecution:
     async def test_buscar_junta_o_mesmo_trecho_de_documentos_diferentes(self, mcp_client: MCPClient) -> None:
         result = await mcp_client.call_tool("buscar", {"consulta": "afastamento temporário"})
         content = result[0]["text"]
-        assert content.startswith("1 trechos para")
+        assert content.startswith("2 trechos para")
         # a versão mais recente do MOS vem primeiro; a outra é citada com id e URL
         assert "[5] MOS S-1.3 (mos) · Página 256" in content
         assert "  também em [4] documentacao-tecnica/manuais/mos-s-1-2.pdf" in content
+
+    @pytest.mark.asyncio
+    async def test_buscar_prioriza_a_versao_atual_do_leiaute(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("buscar", {"consulta": "afastamento temporário"})
+        content = result[0]["text"]
+        # o MOS 2.5 casa mais com a consulta, mas é de um leiaute anterior
+        assert content.index("[5] MOS S-1.3") < content.index("[6] MOS 2.5")
 
     @pytest.mark.asyncio
     async def test_documento_le_texto_e_metadados(self, mcp_client: MCPClient) -> None:
@@ -301,7 +311,7 @@ class TestToolExecution:
         result = await mcp_client.call_tool("status_base")
         content = result[0]["text"]
         assert "concluida" in content
-        assert "Documentos ativos: 5" in content
+        assert "Documentos ativos: 6" in content
         assert "Anexos do leiaute estruturados (regra, tabela): 2 documentos, versões S-1.3" in content
 
     @pytest.mark.asyncio
