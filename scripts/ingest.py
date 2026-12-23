@@ -112,46 +112,6 @@ class DataIngestor:
         self.stats["eventos"] = stats
         print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
 
-    async def ingest_campos_xsd(self) -> None:
-        """Ingere xsd.json na tabela campos_xsd."""
-        print("📥 Ingerindo campos XSD...")
-        data = self._load_json("xsd.json")
-        if not data:
-            return
-
-        sql = """
-            INSERT INTO campos_xsd (evento_codigo, nome, tipo, ocorrencia, obrigatorio, parent, descricao, validacao, valores)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            ON CONFLICT (evento_codigo, nome, parent) DO UPDATE SET
-                tipo = EXCLUDED.tipo,
-                ocorrencia = EXCLUDED.ocorrencia,
-                obrigatorio = EXCLUDED.obrigatorio,
-                descricao = EXCLUDED.descricao,
-                validacao = EXCLUDED.validacao,
-                valores = EXCLUDED.valores
-        """
-
-        records = []
-        for evento_codigo, evt_data in data.items():
-            for campo in evt_data.get("campos", []):
-                obrig = campo.get("obrig", "")
-                is_obrig = obrig == "Sim"
-                records.append((
-                    evento_codigo,
-                    campo.get("nome", ""),
-                    campo.get("tipo", ""),
-                    campo.get("ocorrencia", ""),
-                    is_obrig,
-                    campo.get("parent", ""),
-                    campo.get("desc", ""),
-                    campo.get("validacao", ""),
-                    json.dumps(campo.get("valores", [])),
-                ))
-
-        stats = await self._execute_batch("campos_xsd", records, sql, ["evento_codigo", "nome", "parent"])
-        self.stats["campos_xsd"] = stats
-        print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
-
     async def ingest_regras(self) -> None:
         """Ingere regras.json na tabela regras."""
         print("📥 Ingerindo regras...")
@@ -212,85 +172,13 @@ class DataIngestor:
         self.stats["tabelas_dominio"] = stats
         print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
 
-    async def ingest_enums(self) -> None:
-        """Ingere enums.json na tabela enums."""
-        print("📥 Ingerindo enumerações...")
-        data = self._load_json("enums.json")
-        if not data:
-            return
-
-        sql = """
-            INSERT INTO enums (nome, descricao, fonte, valores)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (nome) DO UPDATE SET
-                descricao = EXCLUDED.descricao,
-                fonte = EXCLUDED.fonte,
-                valores = EXCLUDED.valores
-        """
-
-        records = []
-        for nome, enum in data.items():
-            records.append((
-                nome,
-                enum.get("desc", ""),
-                enum.get("fonte", ""),
-                json.dumps(enum.get("valores", [])),
-            ))
-
-        stats = await self._execute_batch("enums", records, sql, ["nome"])
-        self.stats["enums"] = stats
-        print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
-
-    async def ingest_tipos(self) -> None:
-        """Ingere tipos.json na tabela tipos."""
-        print("📥 Ingerindo tipos XSD...")
-        data = self._load_json("tipos.json")
-        if not data:
-            return
-
-        # tipos.json tem estrutura {"simpleTypes": {...}}
-        simple_types = data.get("simpleTypes", data)
-
-        sql = """
-            INSERT INTO tipos (nome, doc, base_type, pattern, min_length, max_length, length, enumerations)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (nome) DO UPDATE SET
-                doc = EXCLUDED.doc,
-                base_type = EXCLUDED.base_type,
-                pattern = EXCLUDED.pattern,
-                min_length = EXCLUDED.min_length,
-                max_length = EXCLUDED.max_length,
-                length = EXCLUDED.length,
-                enumerations = EXCLUDED.enumerations
-        """
-
-        records = []
-        for nome, tipo in simple_types.items():
-            records.append((
-                nome,
-                tipo.get("doc"),
-                tipo.get("baseType"),
-                tipo.get("pattern"),
-                tipo.get("minLength"),
-                tipo.get("maxLength"),
-                tipo.get("length"),
-                json.dumps(tipo.get("enumerations", [])),
-            ))
-
-        stats = await self._execute_batch("tipos", records, sql, ["nome"])
-        self.stats["tipos"] = stats
-        print(f"  ✓ {stats.inserted} inseridos, {stats.updated} atualizados")
-
     async def ingest_all(self) -> None:
         """Executa ingestão de todos os JSONs."""
         print(f"\n🚀 Iniciando ingestão de {self.data_dir}\n")
 
         await self.ingest_eventos()
-        await self.ingest_campos_xsd()
         await self.ingest_regras()
         await self.ingest_tabelas()
-        await self.ingest_enums()
-        await self.ingest_tipos()
 
         self._print_summary()
 

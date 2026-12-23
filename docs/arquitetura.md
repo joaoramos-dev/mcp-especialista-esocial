@@ -1,6 +1,6 @@
 # Arquitetura — MCP Especialista eSocial
 
-> Status: **F1 e F2 implementadas** (varredura, camada genérica, tools `buscar`, `documento`, `status_base` e busca híbrida). F3–F5 pendentes.
+> Status: **F1, F2 e F3 implementadas** (varredura, camada genérica, busca híbrida, XSDs estruturados por versão e tools `evento`, `campo`, `dominio`, `validar_xml`). F4–F5 pendentes.
 > Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
 > referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
 
@@ -120,11 +120,11 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 |---|---|
 | `buscar(query, tipo_doc?, evento?, versao?)` | Busca híbrida nos trechos de toda a documentação |
 | `documento(id, secao?)` | Ler um documento ou seção inteira |
-| `evento(codigo, versao?)` | Ficha estruturada: campos, regras, tabelas usadas e documentos relacionados |
-| `campo(nome, evento?)` | Onde o campo aparece, com tipo, tamanho, enum e validação |
-| `dominio(nome)` | Tabelas de domínio, enums e tipos |
+| `evento(codigo?, grupo?, versao?, data?)` | Ficha estruturada: campos, regras, versões e pacote programado (tabelas usadas e relações na F4) |
+| `campo(nome, evento?, versao?, data?)` | Onde o campo aparece, com tipo, tamanho, enum e validação |
+| `dominio(nome, versao?, data?)` | Tipos e enums do XSD (tabelas de domínio do leiaute na F4) |
 | `mudancas(desde? \| de/para versão)` | O que entrou, mudou ou saiu |
-| `validar_xml(evento, xml, versao?)` | Valida contra o XSD da versão pedida, vindo da varredura |
+| `validar_xml(xml, evento?, versao?, data?)` | Valida contra o XSD da versão pedida, vindo da varredura |
 | `status_base()` | Última varredura, contagens e falhas |
 
 ## 4. Plano de implementação
@@ -133,13 +133,26 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 |---|---|
 | **F1 — Base** | Schema novo; crawler; detecção de mudança; pasta de originais; extração de texto (HTML, PDF, ZIP); trechos com FTS; tools `buscar`, `documento` e `status_base` |
 | **F2 — Semântica** | Embeddings via Ollama; busca híbrida (RRF) |
-| **F3 — XSD** | Extrator estruturado (reaproveita `XSDParser`); tools `evento`, `campo`, `dominio`, `validar_xml` por versão |
+| **F3 — XSD** ✅ | Extrator estruturado próprio (`ingestao/xsd.py`); tools `evento`, `campo`, `dominio`, `validar_xml` por versão e data (decisões em 4.1) |
 | **F4 — Leiaute** | Extrator de regras de validação, tabelas de domínio e relações entre eventos |
 | **F5 — Histórico e operação** | Tool `mudancas`; agendamento diário; deploy |
 
 **Transição (Q14):** cada tool antiga é removida quando a substituta estiver pronta, sem camada de compatibilidade.
 
-**XSDs do repo (Q15):** `xsd/` vira um subconjunto em `tests/fixtures/`; a varredura passa a ser a única fonte de verdade.
+**XSDs do repo (Q15):** `xsd/` foi removido; os testes usam o pacote real S-1.3 em `tests/fixtures/govbr/` e a varredura é a única fonte de verdade.
+
+### 4.1 Decisões da F3 (XSD)
+
+| Tema | Decisão |
+|---|---|
+| Fonte | Os ZIPs de esquemas capturados pela varredura (87 pacotes, de 2.0 a S-1.3). A etapa `esquemas` da ingestão estrutura só os ZIPs cuja versão vigente ainda não está em `pacotes_xsd`; rodar de novo não refaz nada. |
+| Pacote | Uma pasta de XSDs dentro de um ZIP. Metadados vêm do título do link no gov.br: data de produção (“produção em DD/MM/AAAA”), NT (“até NT 08/2026”) e versão. A versão real vem do namespace dos eventos (`v_S_01_03_00` → S-1.3, `v02_05_00` → 2.5), com o título como reserva. |
+| Escolha do pacote | Entre os pacotes com produção ≤ data pedida (padrão: hoje): maior versão do leiaute (ou a pedida), depois maior NT, depois produção mais recente. Data futura mostra um pacote já programado. A ficha avisa o próximo pacote programado. |
+| Armazenamento | Bytes de cada XSD em `xsd_arquivos` (por SHA-256, para validar sem depender da pasta de originais); árvore de campos em `estruturas`/`campos`, **deduplicada por hash da árvore**: 4.105 eventos de 87 pacotes viram 1.301 estruturas. `tipos.xsd` estruturado uma vez por SHA em `tipos_simples`. |
+| Eventos 2.x | Os XSDs 2.x não trazem o código do evento: uma tabela nome do arquivo → código (`_EVENTO_POR_ARQUIVO`), conferida com os leiautes 2.x. `evtAdesao` e `evtPgtosNI` (sem código conhecido) ficam fora e aparecem como erro no resumo. |
+| Campos | Cada elemento ou atributo com caminho, ocorrência, tipo nomeado, base, facetas (tamanho, padrão, dígitos, limites), valores enumerados e as marcações da documentação (`Validação:`, `REGRA:`, `CONDICAO_GRUPO:`, `CHAVE_GRUPO:`). Tipos e restrições são resolvidos pela cadeia de derivação. |
+| Validação | `validar_xml` usa os XSDs do pacote em memória (includes resolvidos entre os arquivos do pacote, sem rede nem disco). XML com DOCTYPE é recusado (XXE). Um XML que só não tem `ds:Signature` é reportado como estruturalmente válido, com aviso: a assinatura é feita na transmissão. |
+| Tabelas de domínio | Ficam para a F4 (vêm do leiaute, não do XSD); `dominio` cobre os tipos e enumerações do `tipos.xsd`. |
 
 ## 5. Testes (Q16)
 

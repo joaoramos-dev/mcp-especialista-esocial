@@ -13,7 +13,6 @@ from especialista_esocial.models.regra import RegraModel, RegraSummary
 from especialista_esocial.models.relacao import RelacaoChain, RelacaoModel
 from especialista_esocial.models.tabela import TabelaModel, TabelaSummary
 from especialista_esocial.models.versao import VersaoModel
-from especialista_esocial.models.xsd import CampoXSD, EnumModel, EnumSummary, TipoModel, TipoSummary
 
 if TYPE_CHECKING:
     from especialista_esocial.infra.postgres import PostgresAdapter
@@ -100,19 +99,6 @@ def _to_evento_summary(r: Row) -> EventoSummary:
     return EventoSummary(codigo=r["codigo"], desc=r["descricao"], status=r["status"] or "")
 
 
-def _to_campo(r: Row) -> CampoXSD:
-    return CampoXSD(
-        nome=r["nome"],
-        tipo=r["tipo"] or "E",
-        ocorrencia=r["ocorrencia"] or "1..1",
-        obrig="Sim" if r["obrigatorio"] else "Não",
-        parent=r["parent"] or "",
-        desc=r["descricao"] or "",
-        validacao=r["validacao"] or "",
-        valores=r["valores"] or [],
-    )
-
-
 def _to_regra(r: Row) -> RegraModel:
     return RegraModel(
         nome=r["nome"],
@@ -127,19 +113,12 @@ def _to_tabela_summary(r: Row) -> TabelaSummary:
     return TabelaSummary(nome=r["nome"], desc=r["descricao"], count_valores=r["count_valores"] or 0)
 
 
-def _to_enum(r: Row) -> EnumModel:
-    return EnumModel(
-        nome=r["nome"], desc=r["descricao"], fonte=r["fonte"], valores=r["valores"] or []
-    )
-
-
 def _to_versao(r: Row) -> VersaoModel:
     return VersaoModel(
         versao=r["versao"], data_vigencia=r["data_vigencia"], changelog=r["changelog"]
     )
 
 
-_CAMPO_COLS = "nome, tipo, ocorrencia, obrigatorio, parent, descricao, validacao, valores"
 _REGRA_COLS = "nome, descricao, eventos, campos, condicao"
 _TABELA_SUMMARY_COLS = "nome, descricao, jsonb_array_length(valores) AS count_valores"
 
@@ -185,35 +164,6 @@ class EsocialRepository:
     async def get_eventos_similares(self, codigo: str, limit: int = 3) -> list[str]:
         """Retorna eventos com código similar usando pg_trgm."""
         return await self._similares("eventos", "codigo", codigo, limit)
-
-    # --- XSD ---
-
-    async def get_xsd_campos(self, evento: str) -> list[CampoXSD]:
-        """Retorna campos XSD de um evento."""
-        rows = await self.db.query_all(
-            f"""
-            SELECT {_CAMPO_COLS}
-            FROM campos_xsd
-            WHERE UPPER(evento_codigo) = UPPER($1)
-            ORDER BY parent, nome
-            """,
-            (evento,),
-        )
-        return [_to_campo(r) for r in rows]
-
-    async def busca_campo(self, campo: str) -> list[tuple[str, CampoXSD]]:
-        """Busca campo por nome em todos eventos. ILIKE para match parcial."""
-        rows = await self.db.query_all(
-            f"""
-            SELECT evento_codigo, {_CAMPO_COLS}
-            FROM campos_xsd
-            WHERE nome ILIKE '%' || $1 || '%'
-            ORDER BY evento_codigo, parent, nome
-            LIMIT 100
-            """,
-            (campo,),
-        )
-        return [(r["evento_codigo"], _to_campo(r)) for r in rows]
 
     # --- Regras ---
 
@@ -280,64 +230,6 @@ class EsocialRepository:
     async def get_tabelas_similares(self, nome: str, limit: int = 3) -> list[str]:
         """Retorna tabelas com nome similar usando pg_trgm."""
         return await self._similares("tabelas_dominio", "nome", nome, limit)
-
-    # --- Enums ---
-
-    async def get_enum(self, nome: str) -> EnumModel | None:
-        """Retorna enum por nome (ex: tpInsc)."""
-        row = await self.db.query_one(
-            "SELECT nome, descricao, fonte, valores FROM enums WHERE UPPER(nome) = UPPER($1)",
-            (nome,),
-        )
-        return _to_enum(row) if row else None
-
-    async def list_enums(self) -> list[EnumSummary]:
-        """Lista todos os enums ordenados por nome."""
-        rows = await self.db.query_all("SELECT nome, descricao FROM enums ORDER BY nome")
-        return [EnumSummary(nome=r["nome"], desc=r["descricao"]) for r in rows]
-
-    async def get_enum_by_campo(self, campo: str) -> EnumModel | None:
-        """Retorna enum cujo nome é igual a ou contém o nome do campo."""
-        row = await self.db.query_one(
-            """
-            SELECT nome, descricao, fonte, valores
-            FROM enums
-            WHERE UPPER(nome) = UPPER($1)
-               OR UPPER(nome) LIKE '%' || UPPER($1) || '%'
-            LIMIT 1
-            """,
-            (campo,),
-        )
-        return _to_enum(row) if row else None
-
-    async def get_enums_similares(self, nome: str, limit: int = 3) -> list[str]:
-        """Retorna enums com nome similar usando pg_trgm."""
-        return await self._similares("enums", "nome", nome, limit)
-
-    # --- Tipos ---
-
-    async def get_tipo(self, nome: str) -> TipoModel | None:
-        """Retorna tipo XSD por nome (ex: TS_cpfTrab)."""
-        row = await self.db.query_one(
-            """
-            SELECT nome, doc, base_type, pattern, min_length, max_length, length, enumerations
-            FROM tipos
-            WHERE UPPER(nome) = UPPER($1)
-            """,
-            (nome,),
-        )
-        if not row:
-            return None
-        return TipoModel(**{**row, "enumerations": row["enumerations"] or []})
-
-    async def list_tipos(self) -> list[TipoSummary]:
-        """Lista todos os tipos XSD ordenados por nome."""
-        rows = await self.db.query_all("SELECT nome, base_type FROM tipos ORDER BY nome")
-        return [TipoSummary(nome=r["nome"], base_type=r["base_type"]) for r in rows]
-
-    async def get_tipos_similares(self, nome: str, limit: int = 3) -> list[str]:
-        """Retorna tipos com nome similar usando pg_trgm."""
-        return await self._similares("tipos", "nome", nome, limit)
 
     # --- Relações ---
 

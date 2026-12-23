@@ -21,11 +21,8 @@ from dotenv import load_dotenv
 FLY_APP = "mcp-especialista-esocial"
 TABLES_TO_SYNC = [
     "eventos",
-    "campos_xsd",
     "regras",
     "tabelas_dominio",
-    "enums",
-    "tipos",
 ]
 
 

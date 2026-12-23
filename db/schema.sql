@@ -5,6 +5,8 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- Tabelas legadas, populadas por scripts/ingest.py; saem na F4 (leiaute)
+
 -- Eventos eSocial
 CREATE TABLE eventos (
     id SERIAL PRIMARY KEY,
@@ -24,30 +26,6 @@ CREATE TABLE eventos (
 
 CREATE INDEX idx_eventos_tsv ON eventos USING GIN(tsv);
 CREATE INDEX idx_eventos_embedding ON eventos USING hnsw(embedding vector_cosine_ops);
-
--- Campos XSD
-CREATE TABLE campos_xsd (
-    id SERIAL PRIMARY KEY,
-    evento_codigo VARCHAR(10) NOT NULL,
-    nome VARCHAR(100) NOT NULL,
-    tipo VARCHAR(50),
-    ocorrencia VARCHAR(20),
-    obrigatorio BOOLEAN,
-    parent VARCHAR(100),
-    descricao TEXT,
-    validacao TEXT,
-    valores JSONB DEFAULT '[]',
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', nome), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
-    ) STORED,
-    embedding VECTOR(768),
-    UNIQUE(evento_codigo, nome, parent)
-);
-
-CREATE INDEX idx_campos_evento ON campos_xsd(evento_codigo);
-CREATE INDEX idx_campos_tsv ON campos_xsd USING GIN(tsv);
-CREATE INDEX idx_campos_embedding ON campos_xsd USING hnsw(embedding vector_cosine_ops);
 
 -- Regras de validação
 CREATE TABLE regras (
@@ -83,39 +61,6 @@ CREATE TABLE tabelas_dominio (
 
 CREATE INDEX idx_tabelas_tsv ON tabelas_dominio USING GIN(tsv);
 CREATE INDEX idx_tabelas_embedding ON tabelas_dominio USING hnsw(embedding vector_cosine_ops);
-
--- Enumerações XSD
-CREATE TABLE enums (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    fonte VARCHAR(100),
-    valores JSONB NOT NULL,
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', nome), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
-    ) STORED,
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_enums_tsv ON enums USING GIN(tsv);
-CREATE INDEX idx_enums_embedding ON enums USING hnsw(embedding vector_cosine_ops);
-
--- Tipos XSD
-CREATE TABLE tipos (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    doc TEXT,
-    base_type VARCHAR(50),
-    pattern VARCHAR(255),
-    min_length INTEGER,
-    max_length INTEGER,
-    length INTEGER,
-    enumerations JSONB DEFAULT '[]',
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_tipos_embedding ON tipos USING hnsw(embedding vector_cosine_ops);
 
 -- Relações entre eventos
 CREATE TABLE relacoes_eventos (
@@ -213,3 +158,89 @@ CREATE TABLE varreduras (
     falhas INTEGER NOT NULL DEFAULT 0,
     detalhes JSONB NOT NULL DEFAULT '{}'      -- listas de URLs por categoria e erros
 );
+
+-- =====================================================================
+-- Camada estruturada: XSDs (docs/arquitetura.md, F3)
+-- Derivada dos XSDs capturados pela varredura (ingestao/esquemas.py).
+-- =====================================================================
+
+-- Conteúdo bruto de cada XSD distinto, para validar XML sem depender da pasta de originais
+CREATE TABLE xsd_arquivos (
+    sha256 CHAR(64) PRIMARY KEY,
+    conteudo BYTEA NOT NULL
+);
+
+-- Pacote de esquemas: uma pasta de XSDs dentro de um ZIP publicado
+CREATE TABLE pacotes_xsd (
+    id SERIAL PRIMARY KEY,
+    fonte_id INTEGER NOT NULL REFERENCES fontes(id) ON DELETE CASCADE,  -- o ZIP
+    pasta TEXT NOT NULL DEFAULT '',                  -- pasta dos XSDs dentro do ZIP
+    versao_id INTEGER NOT NULL REFERENCES documentos_versao(id) ON DELETE CASCADE,  -- versão do ZIP processada
+    versao_leiaute TEXT NOT NULL,                    -- S-1.3, 2.5
+    producao_em DATE,                                -- entrada em produção (título do link ou nome do arquivo)
+    nt_ano INTEGER,                                  -- nota técnica mais recente incorporada
+    nt_numero INTEGER,
+    UNIQUE (fonte_id, pasta)
+);
+
+CREATE TABLE pacote_arquivos (
+    pacote_id INTEGER NOT NULL REFERENCES pacotes_xsd(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,                              -- evtRemun.xsd
+    sha256 CHAR(64) NOT NULL REFERENCES xsd_arquivos(sha256),
+    PRIMARY KEY (pacote_id, nome)
+);
+
+-- Árvore de campos resolvida de um evento. Pacotes com a mesma árvore compartilham a estrutura.
+CREATE TABLE estruturas (
+    id SERIAL PRIMARY KEY,
+    md5 TEXT NOT NULL UNIQUE,                        -- identidade do conteúdo da árvore
+    evento TEXT NOT NULL,                            -- S-1200
+    descricao TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    versao_leiaute TEXT NOT NULL
+);
+
+CREATE TABLE pacote_eventos (
+    pacote_id INTEGER NOT NULL REFERENCES pacotes_xsd(id) ON DELETE CASCADE,
+    evento TEXT NOT NULL,
+    arquivo TEXT NOT NULL,                           -- evtRemun.xsd
+    estrutura_id INTEGER NOT NULL REFERENCES estruturas(id),
+    PRIMARY KEY (pacote_id, evento)
+);
+CREATE INDEX idx_pacote_eventos_evento ON pacote_eventos(evento);
+
+CREATE TABLE campos (
+    estrutura_id INTEGER NOT NULL REFERENCES estruturas(id) ON DELETE CASCADE,
+    ordem INTEGER NOT NULL,
+    caminho TEXT NOT NULL,                           -- evtRemun/ideEvento/indRetif
+    nome TEXT NOT NULL,
+    nivel INTEGER NOT NULL,
+    natureza TEXT NOT NULL CHECK (natureza IN ('grupo', 'campo', 'atributo')),
+    min_ocorr INTEGER NOT NULL,
+    max_ocorr TEXT NOT NULL,                         -- "1", "99" ou "N"
+    descricao TEXT NOT NULL DEFAULT '',
+    validacao TEXT NOT NULL DEFAULT '',
+    condicao TEXT NOT NULL DEFAULT '',               -- CONDICAO_GRUPO
+    chave TEXT NOT NULL DEFAULT '',                  -- CHAVE_GRUPO
+    regras TEXT[] NOT NULL DEFAULT '{}',             -- REGRA:<nome>
+    tipo_xsd TEXT,
+    base TEXT,
+    restricoes JSONB NOT NULL DEFAULT '{}',          -- tamanho, padrao, decimais...
+    valores JSONB NOT NULL DEFAULT '[]',             -- enumeração: [[valor, descrição], ...]
+    escolha BOOLEAN NOT NULL DEFAULT FALSE,          -- dentro de xs:choice
+    PRIMARY KEY (estrutura_id, ordem)
+);
+CREATE INDEX idx_campos_nome ON campos(lower(nome));
+
+-- Tipos simples nomeados de cada tipos.xsd distinto (TS_indRetif...)
+CREATE TABLE tipos_simples (
+    tipos_sha CHAR(64) NOT NULL REFERENCES xsd_arquivos(sha256),
+    nome TEXT NOT NULL,
+    descricao TEXT NOT NULL DEFAULT '',
+    validacao TEXT NOT NULL DEFAULT '',
+    base TEXT,
+    restricoes JSONB NOT NULL DEFAULT '{}',
+    valores JSONB NOT NULL DEFAULT '[]',
+    PRIMARY KEY (tipos_sha, nome)
+);
+CREATE INDEX idx_tipos_simples_nome ON tipos_simples(lower(nome));

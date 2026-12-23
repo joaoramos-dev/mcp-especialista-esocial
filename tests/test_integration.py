@@ -282,15 +282,6 @@ class TestRepositoryFullCoverage:
             ("S-2200", "Admissão do trabalhador", "Ativo"),
         )
         await ex(
-            "INSERT INTO campos_xsd (evento_codigo, nome, tipo, ocorrencia, obrigatorio, parent, descricao, validacao, valores)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            ("S-1200", "cpfTrab", "E", "1..1", True, "ideTrabalhador", "CPF do trabalhador", "Deve ser válido", [{"v": "1"}]),
-        )
-        await ex(
-            "INSERT INTO campos_xsd (evento_codigo, nome) VALUES ($1, $2)",
-            ("S-2200", "cpfTrab"),
-        )
-        await ex(
             "INSERT INTO regras (nome, descricao, eventos, campos, condicao) VALUES ($1, $2, $3, $4, $5)",
             ("REGRA_VALIDA_CPF", "Valida CPF", ["S-1200"], ["cpfTrab"], "cpf ok"),
         )
@@ -301,15 +292,6 @@ class TestRepositoryFullCoverage:
         await ex(
             "INSERT INTO tabelas_dominio (nome, descricao, valores, eventos) VALUES ($1, $2, $3, $4)",
             ("Tabela-01", "Categorias", [{"c": 1}, {"c": 2}], ["S-1200"]),
-        )
-        await ex(
-            "INSERT INTO enums (nome, descricao, fonte, valores) VALUES ($1, $2, $3, $4)",
-            ("tpInsc", "Tipo de inscrição", "tipos.xsd", [{"valor": "1"}]),
-        )
-        await ex(
-            "INSERT INTO tipos (nome, doc, base_type, pattern, min_length, max_length, length, enumerations)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-            ("TS_cpfTrab", "CPF", "xs:string", r"\d{11}", 11, 11, 11, None),
         )
         for origem, destino in [("S-1000", "S-2200"), ("S-2200", "S-1200")]:
             await ex(
@@ -341,20 +323,6 @@ class TestRepositoryFullCoverage:
         assert (await full_repo.list_eventos())[0].status == ""
         assert await full_repo.get_eventos_similares("1200") == ["S-1200"]
 
-    async def test_xsd(self, full_repo: EsocialRepository) -> None:
-        campos = await full_repo.get_xsd_campos("s-1200")
-        assert [c.model_dump() for c in campos] == [{
-            "nome": "cpfTrab", "tipo": "E", "ocorrencia": "1..1", "obrig": "Sim",
-            "parent": "ideTrabalhador", "desc": "CPF do trabalhador",
-            "validacao": "Deve ser válido", "valores": [{"v": "1"}],
-        }]
-        found = await full_repo.busca_campo("cpf")
-        assert [ev for ev, _ in found] == ["S-1200", "S-2200"]
-        assert found[1][1].model_dump() == {
-            "nome": "cpfTrab", "tipo": "E", "ocorrencia": "1..1", "obrig": "Não",
-            "parent": "", "desc": "", "validacao": "", "valores": [],
-        }
-
     async def test_regras(self, full_repo: EsocialRepository) -> None:
         r = await full_repo.get_regra("regra_valida_cpf")
         assert r.model_dump() == {
@@ -381,22 +349,6 @@ class TestRepositoryFullCoverage:
         assert [s.model_dump() for s in await full_repo.get_tabelas_by_evento("s-1200")] == summaries
         assert await full_repo.get_tabelas_by_evento("S-2200") == []
         assert await full_repo.get_tabelas_similares("Tabela") == ["Tabela-01"]
-
-    async def test_enums(self, full_repo: EsocialRepository) -> None:
-        expected = {"nome": "tpInsc", "desc": "Tipo de inscrição", "fonte": "tipos.xsd", "valores": [{"valor": "1"}]}
-        assert (await full_repo.get_enum("TPINSC")).model_dump() == expected
-        assert (await full_repo.get_enum_by_campo("insc")).model_dump() == expected
-        assert [e.model_dump() for e in await full_repo.list_enums()] == [{"nome": "tpInsc", "desc": "Tipo de inscrição"}]
-        assert await full_repo.get_enums_similares("tpIns") == ["tpInsc"]
-
-    async def test_tipos(self, full_repo: EsocialRepository) -> None:
-        assert (await full_repo.get_tipo("ts_cpftrab")).model_dump() == {
-            "nome": "TS_cpfTrab", "doc": "CPF", "base_type": "xs:string", "pattern": r"\d{11}",
-            "min_length": 11, "max_length": 11, "length": 11, "enumerations": [],
-        }
-        assert [t.model_dump() for t in await full_repo.list_tipos()] == [{"nome": "TS_cpfTrab", "base_type": "xs:string"}]
-        assert await full_repo.get_tipos_similares("cpfTrab") == ["TS_cpfTrab"]
-
 
     async def test_relacoes(self, full_repo: EsocialRepository) -> None:
         rels = await full_repo.get_relacoes("S-2200")

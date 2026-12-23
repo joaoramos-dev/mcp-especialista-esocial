@@ -1,4 +1,9 @@
-"""Roda a varredura e gera os embeddings: `python -m especialista_esocial.ingestao`.
+"""Ingestão completa: `python -m especialista_esocial.ingestao`.
+
+Etapas, nesta ordem (escolha com --etapas):
+  varredura   baixa do gov.br o que é novo ou mudou
+  esquemas    estrutura os XSDs dos pacotes novos (eventos, campos, tipos)
+  embeddings  gera os embeddings pendentes para a busca semântica
 
 Variáveis: DATABASE_URL (obrigatória), ORIGINAIS_DIR (padrão ./originais),
 OLLAMA_HOST (padrão http://localhost:11434).
@@ -20,6 +25,7 @@ from dotenv import load_dotenv
 from especialista_esocial.infra.embeddings import OllamaEmbedder
 from especialista_esocial.ingestao.embeddings import gerar_embeddings
 from especialista_esocial.ingestao.escopo import SEMENTES
+from especialista_esocial.ingestao.esquemas import atualizar_esquemas
 from especialista_esocial.ingestao.fetcher import HttpFetcher
 from especialista_esocial.ingestao.originais import PastaOriginais
 from especialista_esocial.ingestao.varredura import MAX_URLS, varrer
@@ -31,9 +37,13 @@ async def _main(args: argparse.Namespace) -> int:
         print("DATABASE_URL não definida", file=sys.stderr)
         return 2
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
+    codigo = 0
     try:
-        codigo = 0 if args.so_embeddings else await _varrer(pool, args)
-        if not args.sem_embeddings:
+        if "varredura" in args.etapas:
+            codigo = await _varrer(pool, args)
+        if "esquemas" in args.etapas:
+            await _esquemas(pool)
+        if "embeddings" in args.etapas:
             await _embeddings(pool)
     finally:
         await pool.close()
@@ -46,7 +56,7 @@ async def _varrer(pool: asyncpg.Pool, args: argparse.Namespace) -> int:
         rel = await varrer(
             pool,
             fetcher,
-            PastaOriginais(os.environ.get("ORIGINAIS_DIR", "originais")),
+            _originais(),
             sementes=tuple(args.semente) or SEMENTES,
             max_urls=args.max_urls,
             retirar=not args.semente,  # sementes próprias = varredura parcial
@@ -66,15 +76,42 @@ async def _varrer(pool: asyncpg.Pool, args: argparse.Namespace) -> int:
     return 0 if rel.status == "concluida" else 1
 
 
+def _originais() -> PastaOriginais:
+    return PastaOriginais(os.environ.get("ORIGINAIS_DIR", "originais"))
+
+
+async def _esquemas(pool: asyncpg.Pool) -> None:
+    r = await atualizar_esquemas(pool, _originais())
+    print(
+        f"Esquemas XSD: {r.pacotes} pacotes | {r.eventos} eventos | {r.estruturas_novas} estruturas novas"
+    )
+    for url, erro in list(r.erros.items())[:10]:
+        print(f"  não estruturado: {url} → {erro}")
+
+
 async def _embeddings(pool: asyncpg.Pool) -> None:
     embedder = OllamaEmbedder()
     try:
         r = await gerar_embeddings(pool, embedder)
     finally:
         await embedder.close()
-    print(f"Embeddings: {r.gerados} gerados | {r.reaproveitados} reaproveitados | {r.restantes} pendentes")
+    print(
+        f"Embeddings: {r.gerados} gerados | {r.reaproveitados} reaproveitados | {r.restantes} pendentes"
+    )
     if r.erro:
         print(f"  Embeddings interrompidos ({r.erro}); a busca segue textual para o que faltou.")
+
+
+ETAPAS = ("varredura", "esquemas", "embeddings")
+
+
+def _etapas(valor: str) -> tuple[str, ...]:
+    etapas = tuple(e.strip() for e in valor.split(",") if e.strip())
+    if invalidas := [e for e in etapas if e not in ETAPAS]:
+        raise argparse.ArgumentTypeError(
+            f"etapa desconhecida: {', '.join(invalidas)} (válidas: {', '.join(ETAPAS)})"
+        )
+    return etapas
 
 
 def main() -> None:
@@ -83,9 +120,12 @@ def main() -> None:
     parser.add_argument("--semente", action="append", default=[], help="URL inicial (repetível)")
     parser.add_argument("--max-urls", type=int, default=MAX_URLS)
     parser.add_argument("--intervalo", type=float, default=1.0, help="segundos entre requisições")
-    grupo = parser.add_mutually_exclusive_group()
-    grupo.add_argument("--sem-embeddings", action="store_true", help="só a varredura")
-    grupo.add_argument("--so-embeddings", action="store_true", help="só gera os embeddings pendentes")
+    parser.add_argument(
+        "--etapas",
+        type=_etapas,
+        default=ETAPAS,
+        help="etapas separadas por vírgula (padrão: varredura,esquemas,embeddings)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(

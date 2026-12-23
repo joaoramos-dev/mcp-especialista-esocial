@@ -218,18 +218,19 @@ class TestMCPProtocol:
             "buscar",
             "documento",
             "status_base",
-            "eventos",
-            "xsd",
+            "evento",
+            "campo",
+            "dominio",
+            "validar_xml",
             "regras",
             "tabelas",
-            "enums",
-            "tipos",
             "relacoes",
             "versoes",
-            "contexto",
-            "validar_xml",
         }
-        removidas = {"how_to_use", "sumario", "mos", "nts", "busca", "trigger_esocial_update", "esocial_sync_status"}
+        removidas = {
+            "how_to_use", "sumario", "mos", "nts", "busca", "trigger_esocial_update", "esocial_sync_status",
+            "eventos", "xsd", "enums", "tipos", "contexto",
+        }
         assert not (removidas & tool_names)
 
         for name in expected:
@@ -276,34 +277,11 @@ class TestToolExecution:
         assert "Documentos ativos: 1" in content
 
     @pytest.mark.asyncio
-    async def test_eventos_list_mode(self, mcp_client: MCPClient) -> None:
-        """eventos(mode='list') returns event list."""
-        result = await mcp_client.call_tool("eventos", {"mode": "list"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        # Should contain seeded eventos
-        assert "S-1000" in content or "S-1200" in content
-
-    @pytest.mark.asyncio
-    async def test_eventos_get_mode(self, mcp_client: MCPClient) -> None:
-        """eventos(mode='get', evento='S-1200') returns event details."""
-        result = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-1200"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        assert "S-1200" in content
-        assert "Remuneração" in content or "remuneração" in content.lower()
-
-    @pytest.mark.asyncio
-    async def test_eventos_not_found(self, mcp_client: MCPClient) -> None:
-        """eventos(mode='get', evento='S-9999') handles not found."""
-        result = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-9999"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        # Should indicate not found
-        assert "não encontrado" in content.lower() or "not found" in content.lower()
+    async def test_evento_sem_esquemas_ingeridos_explica(self, mcp_client: MCPClient) -> None:
+        """evento() numa base sem pacotes XSD diz o que falta, sem quebrar."""
+        with pytest.raises(RuntimeError) as exc_info:
+            await mcp_client.call_tool("evento", {"codigo": "S-1200"})
+        assert "rode a ingestão" in str(exc_info.value)
 
     @pytest.mark.asyncio
     async def test_regras_list_mode(self, mcp_client: MCPClient) -> None:
@@ -337,50 +315,11 @@ class TestToolValidation:
     """Test tool input validation."""
 
     @pytest.mark.asyncio
-    async def test_eventos_invalid_mode(self, mcp_client: MCPClient) -> None:
-        """eventos() with invalid mode returns an isError result naming the param."""
+    async def test_parametro_de_tipo_errado_e_recusado(self, mcp_client: MCPClient) -> None:
+        """Argumento inválido volta como isError nomeando o parâmetro."""
         with pytest.raises(RuntimeError) as exc_info:
-            await mcp_client.call_tool("eventos", {"mode": "invalid"})
-
-        assert "mode" in str(exc_info.value).lower()
-
-    @pytest.mark.asyncio
-    async def test_eventos_get_missing_evento(self, mcp_client: MCPClient) -> None:
-        """eventos(mode='get') without evento param handles gracefully."""
-        result = await mcp_client.call_tool("eventos", {"mode": "get"})
-
-        assert len(result) > 0
-        # Should either error or return help
-
-
-class TestDetailLevels:
-    """Test detail parameter (compact vs full)."""
-
-    @pytest.mark.asyncio
-    async def test_eventos_compact_is_default(self, mcp_client: MCPClient) -> None:
-        """eventos() defaults to compact detail."""
-        result_default = await mcp_client.call_tool("eventos", {"mode": "list"})
-        result_compact = await mcp_client.call_tool("eventos", {"mode": "list", "detail": "compact"})
-
-        # Both should return similar length (compact)
-        len_default = len(result_default[0].get("text", ""))
-        len_compact = len(result_compact[0].get("text", ""))
-
-        # Allow some variance but should be in same ballpark
-        assert abs(len_default - len_compact) < len_default * 0.1
-
-    @pytest.mark.asyncio
-    async def test_eventos_full_more_detailed(self, mcp_client: MCPClient) -> None:
-        """eventos(detail='full') returns more info than compact."""
-        result_compact = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-1200", "detail": "compact"})
-        result_full = await mcp_client.call_tool("eventos", {"mode": "get", "evento": "S-1200", "detail": "full"})
-
-        # Compact is prose; full is the complete model as JSON
-        assert "S-1200" in result_compact[0]["text"]
-        data = json.loads(result_full[0]["text"])
-        assert data["codigo"] == "S-1200"
-        for field in ("desc", "status", "prerequisitos", "regras", "relacoes", "notas"):
-            assert field in data
+            await mcp_client.call_tool("evento", {"codigo": "S-1200", "parte": 0})
+        assert "parte" in str(exc_info.value).lower()
 
 
 class TestErrorHandling:
