@@ -216,6 +216,8 @@ Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, 
 
 | Versão atual primeiro | A base guarda todas as versões, então a busca textual achava o MOS 2.5 antes do S-1.3 (o texto antigo às vezes casa mais com a consulta). Cada candidato recebe a versão do leiaute tirada do nome do arquivo ou do título (`versao_documento`); a pontuação RRF é dividida por `1 + 0,5 × distância`, contando quantas versões o documento está atrás da mais recente entre os candidatos. Documentos sem versão (páginas, FAQ, manuais do usuário) não mudam. Consulta que cita uma versão ("afastamento 2.5") não é rebaixada. É ordem, não filtro: assunto que só existe em versões antigas (ex.: `nisMed`) continua sendo achado. |
 
+| Ordem dos embeddings | Em CPU (4 núcleos, sem GPU), o nomic-embed-text faz cerca de 4,6 textos/s com lote de 64 (3,6/s com 32); os 132 mil textos pendentes da base real levam umas 8 horas. A geração vai do mais atual para o mais antigo: documentos S-1.3, depois S-1.0 a S-1.2, os sem versão e por fim os 2.x (versão pelo nome do arquivo ou pelo título). Escolher a ordem custa 1,4 s por lote na base real (~10% do tempo). Quem consulta no meio da rodada já acha por sentido a norma atual. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.
