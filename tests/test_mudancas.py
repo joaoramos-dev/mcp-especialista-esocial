@@ -345,3 +345,74 @@ async def test_tool_site(cliente):
         await cliente.call_tool("mudancas", {"desde": "ontem"})
     futuro = await _texto(cliente, desde="2999-01-01")
     assert "Nada mudou no período." in futuro
+
+
+# --- linha do tempo ---
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def cliente_esquemas(base):
+    from especialista_esocial.tools.esquemas import register_esquemas
+
+    server = FastMCP("teste")
+    register_esquemas(server, lambda: base.esquemas)
+    async with Client(server) as c:
+        yield c
+
+
+async def _tool(cliente, tool, **args) -> str:
+    return (await cliente.call_tool(tool, args)).content[0].text
+
+
+@requer_docker
+async def test_linha_do_tempo_de_campo_que_saiu(base):
+    from especialista_esocial.core.linha_do_tempo import BaseLinhaDoTempo
+
+    linhas = await BaseLinhaDoTempo(base.pool, base.esquemas).campo("cnpjEFR")
+    assert {linha.evento for linha in linhas} == {"S-1000"} and len(linhas) == 2  # inclusão e alteração
+    for linha in linhas:
+        assert [(m.pacote.nt, m.o_que) for m in linha.marcos] == [("03/2025", "entrou"), ("01/2099", "saiu")]
+        assert not linha.existe and linha.ultimo.nt == "03/2025"
+
+
+@requer_docker
+async def test_tool_campo_fora_da_vigencia_responde_com_a_linha_do_tempo(cliente_esquemas):
+    texto = await _tool(cliente_esquemas, "campo", nome="cnpjEFR", data="2099-02-01")
+    assert texto.startswith("cnpjEFR não existe no leiaute S-1.3, pacote em produção desde 18/01/2099")
+    assert "[S-1000] evtInfoEmpregador/infoEmpregador/inclusao/infoCadastro/cnpjEFR" in texto
+    assert "  · S-1.3 NT 03/2025 (produção 24/11/2025): entrou" in texto
+    assert "  · S-1.3 NT 01/2099 (produção 18/01/2099, programado): saiu" in texto
+    # campo que nunca existiu continua sendo erro, com os parecidos
+    with pytest.raises(ToolError, match="não encontrado"):
+        await cliente_esquemas.call_tool("campo", {"nome": "cnpjInexistente"})
+
+
+@requer_docker
+async def test_tool_campo_resumo_e_historico(cliente_esquemas):
+    hoje = await _tool(cliente_esquemas, "campo", nome="indPorte")
+    assert hoje.rstrip().endswith(
+        "Linha do tempo: existe desde S-1.3 NT 03/2025 (produção 24/11/2025); "
+        "mudanças em 1 pacote(s) → campo('indPorte', historico=True)"
+    )
+    historico = await _tool(cliente_esquemas, "campo", nome="indPorte", historico=True)
+    assert "2 ocorrência(s) em 1 evento(s), 1 história(s) distinta(s)" in historico  # inclusão e alteração mudaram igual
+    assert (
+        "  · S-1.3 NT 01/2099 (produção 18/01/2099, programado): mudou — ocorrência: 0-1 → 1; "
+        "valores incluídos: N"
+    ) in historico
+    assert historico.count("existe no pacote mais recente") == 1
+
+
+@requer_docker
+async def test_tool_evento_historico(cliente_esquemas):
+    texto = await _tool(cliente_esquemas, "evento", codigo="S-1000", historico=True)
+    assert "Linha do tempo: existe em 2 pacote(s); o XSD mudou em 1" in texto
+    assert "S-1.3 NT 03/2025 (produção 24/11/2025): entrou" in texto
+    marco = next(linha for linha in texto.splitlines() if linha.startswith("S-1.3 NT 01/2099"))
+    assert "+ cnpjEnteFed, cnpjEnteFed" in marco and "− cnpjEFR, cnpjEFR" in marco
+    assert "~ indPorte" in marco and "descrição do evento alterada" in marco
+    assert "mudancas(evento='S-1000', versao='S-1.3', data='2099-01-18')" in texto
+    sem_mudanca = await _tool(cliente_esquemas, "evento", codigo="S-1200", historico=True)
+    assert "o XSD mudou em 0" in sem_mudanca
+    with pytest.raises(ToolError, match="não existe em nenhum pacote"):
+        await cliente_esquemas.call_tool("evento", {"codigo": "S-9999", "historico": True})

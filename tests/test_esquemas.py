@@ -313,7 +313,8 @@ async def test_tool_evento_lista_e_ficha(cliente):
     assert "evtRemun.xsd" in ficha
     assert "Pacote programado para 18/01/2099" in ficha
     assert "indRetif [1] byte: 1=" in ficha
-    assert "Regras do evento" in ficha
+    assert "Regras do evento: " in ficha and "REGRA_" not in ficha  # a lista fica em regra(evento=...)
+    assert ".*[^\\s].*" not in ficha  # o padrão "não vazio" não informa nada
 
     grupo = (await cliente.call_tool("evento", {"codigo": "S-1200", "grupo": "ideEvento"})).data
     assert "evtRemun/ideEvento/indRetif [1] (campo)" in grupo

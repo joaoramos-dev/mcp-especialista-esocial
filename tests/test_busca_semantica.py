@@ -244,3 +244,29 @@ async def test_base_sem_embeddings_avisa(pool):
     assert busca.modo == "textual" and busca.aviso == "a base ainda não tem embeddings"
     st = await BaseDocumentos(pool).status()
     assert (st.com_embedding, st.trechos) == (0, 4)
+
+
+# --- prioridade da versão atual (funções puras) ---
+
+
+def test_versao_do_documento_pela_url_e_pelo_titulo():
+    from especialista_esocial.core.documentos import versao_documento
+
+    m = "https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/"
+    assert versao_documento(f"{m}mos-s-1-3-consolidada-ate-a-no-s-1-3-13-2026.pdf") == "S-1.3"
+    assert versao_documento(f"{m}mos-v-2-4-02-publicada-cg.pdf") == "2.4"
+    assert versao_documento(f"{m}mos-2-5-01.pdf") == "2.5"
+    assert versao_documento(f"{m}x.pdf", "Manual de Orientação do eSocial versão 2.4 (07/03/2018)") == "2.4"
+    # datas e números de NT não são versão
+    assert versao_documento(f"{m}nt-08-2026.pdf", "Nota Técnica 08/2026") is None
+    assert versao_documento(f"{m}manual-do-usuario-esocial-web-geral.pdf") is None
+
+
+def test_priorizar_atuais_rebaixa_versoes_anteriores():
+    from especialista_esocial.core.documentos import priorizar_atuais
+
+    ranking = [("velho", 0.020), ("faq", 0.017), ("atual", 0.016), ("anterior", 0.0156)]  # pesos: 1, 1, 1/1,5, 1/2
+    versoes = {"velho": "2.5", "faq": None, "atual": "S-1.3", "anterior": "S-1.2"}
+    assert [c for c, _ in priorizar_atuais(ranking, versoes)] == ["faq", "atual", "anterior", "velho"]
+    # sem duas versões para comparar, nada muda
+    assert priorizar_atuais(ranking, {"velho": "2.5"}) == ranking

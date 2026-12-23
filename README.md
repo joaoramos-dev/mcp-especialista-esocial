@@ -30,7 +30,8 @@ gov.br/esocial ──► ingestão (diária) ──► PostgreSQL ◄── serv
   versões e NTs, viram regras e tabelas consultáveis. Relações entre eventos e tabelas usadas por cada evento
   são derivadas dos campos do XSD, que citam campos de outros eventos e as tabelas.
 - **Mudanças:** o histórico de versões responde o que entrou, mudou ou saiu do site desde uma data, e a
-  comparação entre dois pacotes responde o que mudou na norma (campos, regras e tabelas).
+  comparação entre dois pacotes responde o que mudou na norma (campos, regras e tabelas). A linha do tempo
+  de um campo ou evento mostra em que pacote ele entrou, mudou, mudou de grupo e saiu, desde o leiaute 2.0.
 
 ## Rodando localmente
 
@@ -143,11 +144,11 @@ uv run python -m especialista_esocial.ingestao --agendar 03:17 --agora -v
 
 | Tool | Para quê |
 |---|---|
-| `buscar(consulta, tipo_doc?, evento?)` | Busca híbrida (textual + semântica) em toda a documentação capturada; devolve trechos com o documento de origem |
+| `buscar(consulta, tipo_doc?, evento?, limite?)` | Busca híbrida (textual + semântica) em toda a documentação capturada; devolve trechos com o documento de origem, juntando o mesmo parágrafo de documentos diferentes |
 | `documento(id, secao?, parte?, versao?)` | Lê um documento: metadados, versões, itens (se for ZIP) e texto |
 | `status_base()` | Última varredura (novos, alterados, retirados, falhas) e documentos por tipo |
-| `evento(codigo?, grupo?, versao?, data?)` | Sem código, lista os eventos do pacote. Com código, mostra a árvore de campos do XSD (ocorrência, tipo, tamanho, valores), as regras, de quais eventos depende e quais o citam, as tabelas do leiaute usadas, as versões em que o evento existe e o próximo pacote programado. Com `grupo`, detalha cada campo do grupo |
-| `campo(nome, evento?, versao?, data?)` | Onde um campo aparece e como é definido: descrição, tipo, valores, condição, validação |
+| `evento(codigo?, grupo?, versao?, data?, historico?)` | Sem código, lista os eventos do pacote. Com código, mostra a árvore de campos do XSD (ocorrência, tipo, tamanho, valores), as regras, de quais eventos depende e quais o citam, as tabelas do leiaute usadas, as versões em que o evento existe e o próximo pacote programado. Com `grupo`, detalha cada campo do grupo. Com `historico`, a linha do tempo: em que pacotes o evento entrou, mudou (campos que entraram, saíram, mudaram de grupo ou foram alterados) e saiu |
+| `campo(nome, evento?, versao?, data?, historico?)` | Onde um campo aparece e como é definido: descrição, tipo, valores, condição, validação. Com `historico`, a linha do tempo do campo em toda a norma; campo que já saiu responde com ela |
 | `dominio(nome, versao?, data?)` | Tipos e enumerações do `tipos.xsd`, com valores e onde são usados |
 | `validar_xml(xml, evento?, versao?, data?)` | Valida o XML contra o XSD oficial (evento e versão vêm do namespace); erros com linha e caminho |
 | `regra(nome?, evento?, busca?, versao?, data?)` | Regras de validação (Anexo II do leiaute): texto integral e eventos a que se aplicam; lista por evento ou por palavras |

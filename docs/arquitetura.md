@@ -185,6 +185,37 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | Legado removido | `fly.toml`, `scripts/setup_db.py` (o compose aplica `db/schema.sql`), transporte SSE e o job de e2e com Postgres sem pgvector no CI. |
 | Correção no crawler | Link com âncora (`regras.html#REGRA_X`) não dá mais título à página: o índice dos leiautes linka cada regra e tabela, e a página ficava com o nome da primeira. |
 
+### 4.4 Linha do tempo de campos e eventos
+
+| Tema | Decisão |
+|---|---|
+| Pergunta | Quando um campo ou evento entrou, mudou, mudou de grupo e saiu, ao longo de toda a norma, sem o agente precisar saber quais versões comparar. Antes, `campo` respondia só sobre uma vigência e dava "não encontrado" para campo que já existiu (ex.: `nisMed`, retirado do S-2220 no S-1.0). |
+| Cadeia | Um pacote por leiaute e data de produção, em ordem de leiaute e data (`BaseEsquemas.cadeia()`). O gov.br republica um pacote com o mesmo nome de arquivo e sufixo novo (`x.zip`, `x-1.zip`, `x-1-1.zip`, `x-2.zip`), às vezes com outra NT no título; a cadeia fica com a publicação mais recente (maior NT, depois maior sufixo). Ordenar pela NT do título fazia campos oscilarem (entrou, saiu, entrou). Na base real: 70 pacotes efetivos dos 87 capturados. O mesmo sufixo passou a desempatar a escolha da vigência, que antes comparava a URL como texto e podia preferir a publicação mais antiga. |
+| Cálculo | Na leitura, sem tabela derivada: as estruturas já são deduplicadas por hash, então a linha do tempo de um evento compara só as estruturas distintas consecutivas (S-1200: 38 marcos em 70 pacotes, 0,3 s). Nada a manter em dia na ingestão. |
+| Campo movido | Campo que sai de um grupo e entra em outro com o mesmo nome e natureza é um movimento, não uma saída mais uma entrada, quando o nome é único entre os que saíram e entre os que entraram. Vale também para o diff de `mudancas` (S-2220, 2.4.2 → 2.5: 12 movidos que antes apareciam como 12 remoções e 12 adições). Campo renomeado continua sendo saída mais entrada. |
+| Evento ausente | Cada pacote traz todos os eventos da versão; evento ausente num pacote foi retirado daquele leiaute, e os campos dele saem junto. |
+| Tools | `campo(historico=True)` e `evento(codigo, historico=True)`, sem tool nova (cada tool custa contexto em todo turno). Sem `historico`, `campo` termina com uma linha de resumo da linha do tempo; campo que não existe na vigência pedida responde com a linha do tempo em vez de erro. Ocorrências com a mesma história em eventos diferentes são agrupadas. Com `evento`, o `de` padrão de `mudancas` passou a ser o último pacote em que aquele evento mudou. |
+
+### 4.5 Respostas enxutas (custo em tokens)
+
+Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, `evento`, `campo`, `regra`, `tabela`, `mudancas`, `status_base`), em caracteres (~4 por token):
+
+| O quê | Antes | Depois |
+|---|---|---|
+| Descrições e schemas das tools (pago em todo turno) | 11.854 | 6.592 (−44%) |
+| `buscar` (3 consultas) | 17.584 | 9.698 (−45%) |
+| `evento` (4 fichas) | 35.123 | 27.979 (−20%) |
+| Conjunto inteiro | 80.640 | 65.610 (−19%) |
+
+| Tema | Decisão |
+|---|---|
+| Schema anunciado | `tools/schema.py` (`SchemaCompacto`, um `Transform` da FastMCP) tira `anyOf [tipo, null]`, `default: null`, `title` e `additionalProperties` do schema que vai ao cliente. A validação continua na assinatura das funções, no servidor. |
+| Descrições | Uma frase por tool. O que vale para todas (`versao` e `data` escolhem o pacote; data futura = pacote programado) fica uma vez nas instruções do servidor. |
+| `buscar` | 6 resultados por padrão (antes 10), recorte de até 2×35 palavras sem marcadores «», URL relativa a `https://www.gov.br/esocial/pt-br/` (dita uma vez no cabeçalho, então a resposta continua citando a URL). O mesmo parágrafo em documentos diferentes (versões do MOS, do Manual do Desenvolvedor) vira um resultado, com a versão mais recente primeiro e até 3 "também em [id] url". Por isso a busca pede 30 candidatos e mostra os 6 primeiros grupos: na consulta "afastamento temporário por doença prazo de envio", os 6 resultados cobrem 30 documentos. |
+| Ficha do `evento` | As regras viram contagem + `regra(evento=...)`; as versões viram "existe em N leiautes, desde o X" + `historico=True`; descrições de valores na árvore cortadas em 40 caracteres (só os códigos quando o corte as deixaria iguais); descrição de grupo em 55; o padrão `.*[^\s].*` ("não vazio"), presente em quase todo campo texto, não aparece. O detalhe completo continua em `campo()` e `evento(grupo=...)`. |
+
+| Versão atual primeiro | A base guarda todas as versões, então a busca textual achava o MOS 2.5 antes do S-1.3 (o texto antigo às vezes casa mais com a consulta). Cada candidato recebe a versão do leiaute tirada do nome do arquivo ou do título (`versao_documento`); a pontuação RRF é dividida por `1 + 0,5 × distância`, contando quantas versões o documento está atrás da mais recente entre os candidatos. Documentos sem versão (páginas, FAQ, manuais do usuário) não mudam. Consulta que cita uma versão ("afastamento 2.5") não é rebaixada. É ordem, não filtro: assunto que só existe em versões antigas (ex.: `nisMed`) continua sendo achado. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.

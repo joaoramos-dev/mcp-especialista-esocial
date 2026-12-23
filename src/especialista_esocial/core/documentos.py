@@ -15,6 +15,7 @@ from datetime import datetime
 import asyncpg
 
 from especialista_esocial.infra.embeddings import Embedder, ErroEmbedding, vetor_sql
+from especialista_esocial.ingestao.xsd import ordem_versao
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +71,30 @@ _DETALHES_SQL = f"""
         SELECT DISTINCT ON (conteudo_md5) * FROM copias ORDER BY conteudo_md5, url DESC
     )
     SELECT e.*, ts_headline('portuguese', e.texto, websearch_to_tsquery('portuguese', $1),
-               'StartSel=«, StopSel=», MaxWords=45, MinWords=20, MaxFragments=2, FragmentDelimiter= … ')
+               'StartSel="", StopSel="", MaxWords=35, MinWords=15, MaxFragments=2, FragmentDelimiter= … ')
                AS trecho
     FROM escolhidas e
 """
 
+# Origem de cada candidato (a mesma cópia que _DETALHES_SQL escolhe), para pesar pela versão do documento
+_ORIGEM_SQL = f"""
+    SELECT DISTINCT ON (t.conteudo_md5) t.conteudo_md5, f.url, COALESCE(f.titulo, '') AS titulo
+    FROM trechos t {_FILTROS}
+      AND t.conteudo_md5 = ANY($5::text[])
+      AND $1::text IS NOT NULL  -- $1 (a consulta) não filtra aqui; só mantém a numeração de _FILTROS
+    ORDER BY t.conteudo_md5, f.url DESC
+"""
+
 _CODIGO_EVENTO = re.compile(r"^S-?\d{4}$", re.IGNORECASE)
+
+# Versão do leiaute no nome do arquivo ou no título: mos-s-1-3-…, "v. S-1.2", mos-2-5.pdf, "versão 2.4".
+# Datas (12-2026, 07/03/2018) não casam: o 2 da versão não pode vir depois de outro dígito.
+_VERSAO_SIMPLIFICADA = re.compile(r"(?<![a-z0-9])s-?(\d)[.-](\d)(?!\d)")
+_VERSAO_2X = re.compile(r"(?<![\d./])2[.-](\d)(?![\d/])")
+
+# Peso de um trecho por quantas versões do leiaute ele está atrás da mais recente entre os candidatos:
+# 1 / (1 + PENALIDADE_POR_VERSAO × distância). S-1.2 com S-1.3 presente: 0,67; quatro versões atrás: 0,33.
+PENALIDADE_POR_VERSAO = 0.5
 
 
 @dataclass(frozen=True)
@@ -85,7 +104,7 @@ class Achado:
     url: str
     tipo_doc: str
     secao: str
-    trecho: str  # com os termos encontrados entre «»
+    trecho: str  # recorte do texto em volta dos termos encontrados
     relevancia: float
     copias: int = 1  # documentos com este mesmo trecho (arquivos repetidos em ZIPs)
 
@@ -170,6 +189,34 @@ def rrf(listas: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
     return sorted(pontos.items(), key=lambda kv: (-kv[1], kv[0]))
 
 
+def versao_documento(url: str, titulo: str = "") -> str | None:
+    """Versão do leiaute a que um documento se refere, pelo nome do arquivo e pelo título; None se não diz."""
+    for texto in (url.lower().rsplit("/", 1)[-1], titulo.lower()):
+        if m := _VERSAO_SIMPLIFICADA.search(texto):
+            return f"S-{m[1]}.{m[2]}"
+        if m := _VERSAO_2X.search(texto):
+            return f"2.{m[1]}"
+    return None
+
+
+def priorizar_atuais(
+    ranking: list[tuple[str, float]], versoes: dict[str, str | None]
+) -> list[tuple[str, float]]:
+    """Rebaixa trechos de documentos de versões anteriores do leiaute (MOS 2.5 quando há MOS S-1.3).
+
+    Documentos sem versão (páginas, FAQ, manuais do usuário) não mudam de peso.
+    """
+    conhecidas = sorted({v for v in versoes.values() if v}, key=ordem_versao, reverse=True)
+    if len(conhecidas) < 2:
+        return ranking
+    distancia = {v: i for i, v in enumerate(conhecidas)}
+    pesado = [
+        (chave, pontos / (1 + PENALIDADE_POR_VERSAO * distancia[v]) if (v := versoes.get(chave)) else pontos)
+        for chave, pontos in ranking
+    ]
+    return sorted(pesado, key=lambda x: x[1], reverse=True)
+
+
 def _sem_sobreposicao(anterior: str, atual: str, maximo: int = 400) -> str:
     """Remove do início de `atual` o pedaço repetido do fim de `anterior` (sobreposição dos trechos)."""
     for k in range(min(maximo, len(anterior), len(atual)), 20, -1):
@@ -238,9 +285,16 @@ class BaseDocumentos:
                 aviso = "a base ainda não tem embeddings"
         modo = "textual" if aviso else "hibrida"
 
-        ranking = rrf([textual, vetorial] if vetorial else [textual])[:limite]
+        ranking = rrf([textual, vetorial] if vetorial else [textual])
         if not ranking:
             return Busca([], modo, aviso)
+        # quem cita uma versão na consulta quer aquela versão; os demais, a norma atual primeiro
+        if not (_VERSAO_SIMPLIFICADA.search(consulta.lower()) or _VERSAO_2X.search(consulta)):
+            origens = await self.pool.fetch(_ORIGEM_SQL, consulta, *filtros, [c for c, _ in ranking])
+            ranking = priorizar_atuais(
+                ranking, {r["conteudo_md5"]: versao_documento(r["url"], r["titulo"]) for r in origens}
+            )
+        ranking = ranking[:limite]
         chaves = [c for c, _ in ranking]
         rows = {r["conteudo_md5"]: r for r in await self.pool.fetch(_DETALHES_SQL, consulta, *filtros, chaves)}
         achados = [

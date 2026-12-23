@@ -128,12 +128,7 @@ def register_leiaute(server: FastMCP, get_leiaute: Callable[[], BaseLeiaute]) ->
         versao: _Versao = None,
         data: _Data = None,
     ) -> str:
-        """Regras de validação do eSocial (Anexo II do leiaute): texto integral e eventos a que se aplicam.
-
-        Com `nome`, mostra a regra. Com `evento` e/ou `busca`, lista as regras que casam.
-        Sem nada, lista os nomes de todas as regras da versão. O anexo acompanha a versão e a data
-        pedidas, como em evento().
-        """
+        """Regras de validação (Anexo II do leiaute): `nome` mostra o texto; `evento`/`busca` listam as que casam."""
         base = get_leiaute()
         dt = _parse_data(data)
         try:
@@ -185,12 +180,7 @@ def register_leiaute(server: FastMCP, get_leiaute: Callable[[], BaseLeiaute]) ->
         versao: _Versao = None,
         data: _Data = None,
     ) -> str:
-        """Tabelas de domínio do eSocial (Anexo I do leiaute): categorias de trabalhador, naturezas de
-        rubrica, motivos de afastamento, países, CBO etc., com código, descrição e vigência.
-
-        O anexo acompanha a versão e a data pedidas, como em evento(). Para enumerações curtas do XSD
-        (tpInsc, indRetif...), use dominio().
-        """
+        """Tabelas do Anexo I do leiaute (categorias, naturezas de rubrica, motivos, países...) com vigência."""
         base = get_leiaute()
         dt = _parse_data(data)
         try:
