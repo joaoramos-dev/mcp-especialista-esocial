@@ -21,6 +21,8 @@ from urllib.parse import unquote
 from lxml import html as lhtml
 from pypdf import PdfReader
 
+from especialista_esocial.ingestao.extracao import _decodificar
+
 
 class ErroLeiaute(Exception):
     pass
@@ -210,7 +212,7 @@ def _texto_celula(el) -> str:
 
 
 def extrair_regras_html(conteudo: bytes) -> tuple[str, list[Regra]]:
-    doc = lhtml.fromstring(conteudo)
+    doc = lhtml.fromstring(_decodificar(conteudo))  # sem <meta charset>, lxml supõe latin-1
     capa = " ".join(h.text_content() for h in doc.iter("h1"))
     eventos: dict[str, list[str]] = {}
     for modal in doc.xpath('//div[starts-with(@id, "r_REGRA_")]'):
@@ -271,7 +273,7 @@ def _grade(linhas_tr) -> list[list[str]]:
 
 
 def extrair_tabelas_html(conteudo: bytes) -> tuple[str, list[Tabela]]:
-    doc = lhtml.fromstring(conteudo)
+    doc = lhtml.fromstring(_decodificar(conteudo))  # sem <meta charset>, lxml supõe latin-1
     capa = " ".join(h.text_content() for h in doc.iter("h1"))
     tabelas = []
     for t in doc.xpath("//table[@id]"):

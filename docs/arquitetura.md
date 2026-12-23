@@ -1,6 +1,6 @@
 # Arquitetura — MCP Especialista eSocial
 
-> Status: **F1 a F4 implementadas** (varredura, camada genérica, busca híbrida, XSDs estruturados por versão, anexos do leiaute e tools `evento`, `campo`, `dominio`, `validar_xml`, `regra`, `tabela`). F5 pendente.
+> Status: **F1 a F5 implementadas** (varredura, camada genérica, busca híbrida, XSDs estruturados por versão, anexos do leiaute, histórico de mudanças, agendamento diário e deploy em docker-compose).
 > Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
 > referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
 
@@ -20,7 +20,7 @@ web services, perguntas frequentes), sempre atualizada e com histórico de vers�
 ```text
           gov.br/esocial/…  (fonte única de verdade)
                  │
-   ┌─────────────▼──────────────┐   processo separado (CLI / cron diário)
+   ┌─────────────▼──────────────┐   processo separado (CLI agendada, diária)
    │         Ingestão           │   ÚNICO módulo que escreve no banco
    │ crawler → detecção de      │
    │ mudança → originais →      │
@@ -108,7 +108,7 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | # | Decisão |
 |---|---|
 | Q4 | A ingestão roda como processo separado (CLI agendada). O servidor MCP só lê. A tool pública que dispara varredura (`trigger_esocial_update`) é removida. |
-| Q7 | Por enquanto tudo roda localmente (`docker-compose`: Postgres + pgvector + Ollama). O desenho já prevê migrar para um servidor próprio (Postgres, Ollama e cron), com o servidor MCP acessando esse banco. |
+| Q7 | Por enquanto tudo roda localmente (`docker-compose`: Postgres + pgvector + Ollama). O desenho já prevê migrar para um servidor próprio (Postgres, Ollama e agendamento), com o servidor MCP acessando esse banco. Na F5 o mesmo compose sobe o servidor completo (ver 4.3). |
 
 ### Interface para o agente
 
@@ -125,7 +125,7 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | `dominio(nome, versao?, data?)` | Tipos e enums do XSD |
 | `regra(nome?, evento?, busca?, versao?, data?)` | Regras de validação do Anexo II, com os eventos a que se aplicam (F4) |
 | `tabela(tabela?, codigo?, busca?, parte?, versao?, data?)` | Tabelas de domínio do Anexo I (F4) |
-| `mudancas(desde? \| de/para versão)` | O que entrou, mudou ou saiu |
+| `mudancas(desde?, tipo_doc?, evento?, versao?, data?, de_versao?, de_data?)` | O que entrou, mudou ou saiu: no site desde uma data, ou na norma entre dois pacotes (F5) |
 | `validar_xml(xml, evento?, versao?, data?)` | Valida contra o XSD da versão pedida, vindo da varredura |
 | `status_base()` | Última varredura, contagens e falhas |
 
@@ -133,11 +133,11 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 
 | Fase | Entrega (funcionando de ponta a ponta) |
 |---|---|
-| **F1 — Base** | Schema novo; crawler; detecção de mudança; pasta de originais; extração de texto (HTML, PDF, ZIP); trechos com FTS; tools `buscar`, `documento` e `status_base` |
-| **F2 — Semântica** | Embeddings via Ollama; busca híbrida (RRF) |
+| **F1 — Base** ✅ | Schema novo; crawler; detecção de mudança; pasta de originais; extração de texto (HTML, PDF, ZIP); trechos com FTS; tools `buscar`, `documento` e `status_base` |
+| **F2 — Semântica** ✅ | Embeddings via Ollama; busca híbrida (RRF) |
 | **F3 — XSD** ✅ | Extrator estruturado próprio (`ingestao/xsd.py`); tools `evento`, `campo`, `dominio`, `validar_xml` por versão e data (decisões em 4.1) |
 | **F4 — Leiaute** ✅ | Extrator dos anexos de regras e tabelas (`ingestao/leiaute.py`); tools `regra` e `tabela`; relações e tabelas usadas na ficha do `evento`; tools e tabelas legadas removidas (decisões em 4.2) |
-| **F5 — Histórico e operação** | Tool `mudancas`; agendamento diário; deploy |
+| **F5 — Histórico e operação** ✅ | Tool `mudancas`; agendamento diário com trava; servidor MCP em HTTP com token; deploy em docker-compose (decisões em 4.3) |
 
 **Transição (Q14):** cada tool antiga é removida quando a substituta estiver pronta, sem camada de compatibilidade.
 
@@ -169,6 +169,21 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | Eventos da regra | União dos eventos do modal do HTML com os eventos cujos campos citam a regra no XSD do pacote (o PDF não lista eventos). |
 | Relações e tabelas usadas | Derivadas na leitura dos campos do XSD do pacote: `(1000_infoEmpregador_..._classTrib)` em validação/condição/descrição → o evento depende do S-1000; “Tabela 05” → usa a Tabela 05. Sem tabela própria: mudam junto com os XSDs. |
 | Legado removido | Tools `regras`, `tabelas`, `relacoes`, `versoes`; tabelas `eventos`, `regras` (antiga), `tabelas_dominio`, `relacoes_eventos`, `versoes`; `core/repository.py`, `models/`, `scripts/ingest.py` e `scripts/sync_to_fly.py`. `status_base` passou a listar as versões estruturadas (XSD e anexos). |
+
+### 4.3 Decisões da F5 (histórico e operação)
+
+| Tema | Decisão |
+|---|---|
+| `mudancas`: dois modos | Com `desde`: o que a varredura viu no site desde a data (documentos novos, com versão nova e retirados), filtrável por `tipo_doc`; itens de ZIP contam no ZIP de origem. Sem `desde`: diff da norma entre dois pacotes XSD (e os anexos do leiaute que os acompanham). As duas perguntas não se misturam: `desde` com `evento`/`versao`/`data` é erro. |
+| Lados do diff | `para` é o pacote escolhido por `versao`/`data` (padrão: hoje), como nas outras tools. `de` é `de_versao`/`de_data` ou, por padrão, o pacote anterior **com estrutura diferente** (pacotes que só republicam os mesmos XSDs são pulados). Mesmo pacote nos dois lados é erro. |
+| O que o diff compara | Eventos novos, removidos e alterados; por campo (pelo caminho): ocorrência, tipo, facetas, valores incluídos/excluídos/redescritos, descrição, validação, condição, chave, regras citadas e escolha. Regras novas, removidas e com texto alterado (texto normalizado). Tabelas novas, removidas e com códigos novos, removidos ou de texto alterado. Com `evento`, só as regras citadas pelos campos dele e sem tabelas. |
+| Formatos diferentes | Anexo em PDF de um lado e HTML do outro geram diferenças falsas de texto. O diff tenta os dois lados no mesmo formato e, quando não há, compara só nomes e códigos e avisa. |
+| Agendamento | A própria CLI agenda: `--agendar HH:MM` (fuso `--fuso` ou `INGESTAO_FUSO`, padrão America/Sao_Paulo) fica no ar e roda todas as etapas uma vez por dia; `--agora` roda também ao subir. Uma execução que falha é registrada e não derruba o agendamento. Sem cron no container. |
+| Trava | Cada execução segura um advisory lock do Postgres numa conexão: duas ingestões no mesmo banco nunca rodam juntas (a segunda sai com código 3). Com a trava na mão, varreduras que ficaram `rodando` (processo morto) viram `falhou`. |
+| Servidor MCP | STDIO para uso local; HTTP (Streamable HTTP em `/mcp`) para o servidor. HTTP exige `MCP_TOKEN` (Bearer, comparação em tempo constante) e não sobe sem ele, salvo `--sem-token` numa rede fechada. `/health` fica fora da autenticação e responde 503 se o banco cair. |
+| Deploy | Uma imagem (Python 3.13, uv, usuário sem privilégio) para os dois processos. `docker-compose`: `postgres` e `ollama` sempre; no perfil `servidor`, `ollama-modelo` (baixa o `nomic-embed-text`), `mcp` (HTTP) e `ingestao` (agendada, com volume para os originais). Migrar para um servidor próprio é copiar o compose e o `.env`. |
+| Legado removido | `fly.toml`, `scripts/setup_db.py` (o compose aplica `db/schema.sql`), transporte SSE e o job de e2e com Postgres sem pgvector no CI. |
+| Correção no crawler | Link com âncora (`regras.html#REGRA_X`) não dá mais título à página: o índice dos leiautes linka cada regra e tabela, e a página ficava com o nome da primeira. |
 
 ## 5. Testes (Q16)
 

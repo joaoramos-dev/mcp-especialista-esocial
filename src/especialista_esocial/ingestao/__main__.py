@@ -8,8 +8,13 @@ Etapas, nesta ordem (escolha com --etapas):
 
 Variáveis: DATABASE_URL (obrigatória), ORIGINAIS_DIR (padrão ./originais),
 OLLAMA_HOST (padrão http://localhost:11434).
-Sai com código 1 se a varredura falhar, para o agendador registrar o erro. Ollama fora
-do ar não é falha: a busca continua textual e os embeddings saem na próxima execução.
+
+Uma execução: sai com código 1 se a varredura falhar (para um cron registrar o erro) e 3 se
+outra ingestão já estiver rodando no mesmo banco. Ollama fora do ar não é falha: a busca
+continua textual e os embeddings saem na próxima execução.
+
+Agendada (`--agendar 03:00`): fica no ar e roda todas as etapas uma vez por dia nesse horário
+(fuso `--fuso`, padrão America/Sao_Paulo); uma execução que falha não derruba o agendamento.
 """
 
 from __future__ import annotations
@@ -19,11 +24,20 @@ import asyncio
 import logging
 import os
 import sys
+from datetime import UTC, datetime, time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import asyncpg
 from dotenv import load_dotenv
 
 from especialista_esocial.infra.embeddings import OllamaEmbedder
+from especialista_esocial.ingestao.agenda import (
+    FUSO_PADRAO,
+    encerrar_interrompidas,
+    ler_horario,
+    proxima_execucao,
+    trava,
+)
 from especialista_esocial.ingestao.embeddings import gerar_embeddings
 from especialista_esocial.ingestao.escopo import SEMENTES
 from especialista_esocial.ingestao.esquemas import atualizar_esquemas
@@ -38,9 +52,44 @@ async def _main(args: argparse.Namespace) -> int:
     if not dsn:
         print("DATABASE_URL não definida", file=sys.stderr)
         return 2
-    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
-    codigo = 0
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=5)  # 1 conexão fica com a trava
     try:
+        if not args.agendar:
+            return await _uma_vez(pool, args)
+        await _agendado(pool, args)
+        return 0
+    finally:
+        await pool.close()
+
+
+async def _agendado(pool: asyncpg.Pool, args: argparse.Namespace) -> None:
+    fuso = ZoneInfo(args.fuso)
+    if args.agora:
+        await _protegida(pool, args)
+    while True:
+        alvo = proxima_execucao(datetime.now(UTC), args.agendar, fuso)
+        print(f"Próxima ingestão: {alvo:%d/%m/%Y %H:%M} ({args.fuso})", flush=True)
+        await asyncio.sleep(max(0.0, (alvo - datetime.now(UTC)).total_seconds()))
+        await _protegida(pool, args)
+
+
+async def _protegida(pool: asyncpg.Pool, args: argparse.Namespace) -> None:
+    """Execução agendada: registra a falha e segue para o próximo horário."""
+    try:
+        codigo = await _uma_vez(pool, args)
+        print(f"Ingestão terminada (código {codigo}) às {datetime.now(UTC):%d/%m/%Y %H:%M} UTC", flush=True)
+    except Exception:
+        logging.getLogger(__name__).exception("Ingestão falhou; nova tentativa no próximo horário")
+
+
+async def _uma_vez(pool: asyncpg.Pool, args: argparse.Namespace) -> int:
+    async with trava(pool) as minha:
+        if not minha:
+            print("Outra ingestão está em andamento neste banco; nada feito.", file=sys.stderr)
+            return 3
+        if n := await encerrar_interrompidas(pool):
+            print(f"{n} varredura(s) interrompida(s) antes marcada(s) como falha.")
+        codigo = 0
         if "varredura" in args.etapas:
             codigo = await _varrer(pool, args)
         if "esquemas" in args.etapas:
@@ -49,9 +98,7 @@ async def _main(args: argparse.Namespace) -> int:
             await _leiautes(pool)
         if "embeddings" in args.etapas:
             await _embeddings(pool)
-    finally:
-        await pool.close()
-    return codigo
+        return codigo
 
 
 async def _varrer(pool: asyncpg.Pool, args: argparse.Namespace) -> int:
@@ -125,6 +172,21 @@ def _etapas(valor: str) -> tuple[str, ...]:
     return etapas
 
 
+def _horario(valor: str) -> time:
+    try:
+        return ler_horario(valor)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
+def _fuso(valor: str) -> str:
+    try:
+        ZoneInfo(valor)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise argparse.ArgumentTypeError(f"fuso desconhecido: {valor}") from e
+    return valor
+
+
 def main() -> None:
     load_dotenv()
     parser = argparse.ArgumentParser(description="Varredura da documentação do eSocial no gov.br")
@@ -136,6 +198,18 @@ def main() -> None:
         type=_etapas,
         default=ETAPAS,
         help="etapas separadas por vírgula (padrão: varredura,esquemas,leiautes,embeddings)",
+    )
+    parser.add_argument(
+        "--agendar", type=_horario, metavar="HH:MM", help="fica no ar e roda todo dia nesse horário"
+    )
+    parser.add_argument(
+        "--fuso",
+        type=_fuso,
+        default=os.environ.get("INGESTAO_FUSO", FUSO_PADRAO),
+        help=f"fuso do --agendar (padrão {FUSO_PADRAO} ou INGESTAO_FUSO)",
+    )
+    parser.add_argument(
+        "--agora", action="store_true", help="com --agendar: roda uma vez já ao subir"
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()

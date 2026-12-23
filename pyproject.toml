@@ -1,10 +1,10 @@
 [project]
 name = "mcp-especialista-esocial"
-version = "1.0.0"
-description = "Servidor MCP com conhecimento profundo do eSocial S-1.3 — leiaute completo, regras de validação, MOS e Notas Técnicas indexados."
-requires-python = ">=3.11"
+version = "2.0.0"
+description = "Servidor MCP com toda a documentação oficial do eSocial (gov.br): busca, XSDs e leiautes estruturados por versão, regras, tabelas e mudanças."
+requires-python = ">=3.13"
 dependencies = [
-    "fastmcp>=2.0",
+    "fastmcp>=3.4,<4",
     "asyncpg>=0.29",
     "pgvector>=0.2",
     "lxml>=5.0",
@@ -20,7 +20,6 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
-    "hypothesis>=6.0",
     "testcontainers>=4.0",
     "ruff>=0.4",
 ]
@@ -38,7 +37,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py313"
 line-length = 100
 src = ["src", "tests"]
 

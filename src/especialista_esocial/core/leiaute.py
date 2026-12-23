@@ -164,6 +164,15 @@ class BaseLeiaute:
         self, tipo: str, versao: str | None = None, data: date | None = None
     ) -> tuple[Anexo, Pacote | None]:
         pacote = await self._pacote(versao, data)
+        return await self.anexo_do_pacote(tipo, pacote, versao), pacote
+
+    async def anexo_do_pacote(
+        self, tipo: str, pacote: Pacote | None, versao: str | None = None, formato: str | None = None
+    ) -> Anexo:
+        """Anexo da mesma versão do pacote, até a NT dele (sem pacote: o mais recente da versão).
+
+        `formato` ('html' ou 'pdf') restringe a esse formato quando há algum nele.
+        """
         alvo = pacote.versao_leiaute if pacote else versao
         anexos = await self._anexos(tipo, alvo)
         if not anexos and alvo is None:
@@ -181,7 +190,9 @@ class BaseLeiaute:
             numero, ano = (int(x) for x in pacote.nt.split("/"))
             limite = (ano, numero)
         candidatos = [a for a in anexos if limite is None or (a.nt or (0, 0)) <= limite] or anexos
-        return max(candidatos, key=Anexo.chave), pacote
+        if formato:
+            candidatos = [a for a in candidatos if a.formato == formato] or candidatos
+        return max(candidatos, key=Anexo.chave)
 
     # --- regras ------------------------------------------------------------
 

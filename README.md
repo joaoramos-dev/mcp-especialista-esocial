@@ -3,20 +3,19 @@
 Servidor MCP que torna consultável por IA **toda a documentação oficial do eSocial** publicada no gov.br:
 leiautes, Manual de Orientação (MOS), notas técnicas, notas orientativas, XSDs, WSDLs, manuais e páginas do site.
 
-> **Status: em desenvolvimento.** Prontas: F1 (varredura do gov.br + busca textual), F2 (busca semântica híbrida),
-> F3 (XSDs estruturados por versão + validação de XML) e F4 (regras de validação, tabelas de domínio e relações
-> entre eventos). O histórico de mudanças, o agendamento e o deploy vêm na F5.
-> O desenho completo está em [`docs/arquitetura.md`](docs/arquitetura.md).
+> **Status:** F1 a F5 prontas: varredura do gov.br, busca híbrida (textual + semântica), XSDs estruturados por
+> versão com validação de XML, regras e tabelas do leiaute, histórico de mudanças, ingestão diária agendada e
+> deploy em docker-compose. O desenho completo está em [`docs/arquitetura.md`](docs/arquitetura.md).
 
 ## Como funciona
 
 ```text
-gov.br/esocial ──► ingestão (CLI agendada) ──► PostgreSQL ◄── servidor MCP (só leitura) ◄── Claude, Cursor...
+gov.br/esocial ──► ingestão (diária) ──► PostgreSQL ◄── servidor MCP (só leitura) ◄── Claude, Cursor...
                     1. varredura              • fontes, versões   • buscar, documento, status_base
                        (baixa, SHA-256,       • trechos + vetores • evento, campo, dominio
                         extrai, divide)       • pacotes XSD,      • validar_xml
                     2. esquemas (XSD)           campos, tipos     • regra, tabela
-                    3. leiautes (anexos)      • regras, tabelas
+                    3. leiautes (anexos)      • regras, tabelas   • mudancas
                     4. embeddings
 ```
 
@@ -30,10 +29,12 @@ gov.br/esocial ──► ingestão (CLI agendada) ──► PostgreSQL ◄──
 - **Anexos do leiaute:** os anexos de regras (Anexo II) e de tabelas (Anexo I), em HTML ou PDF, de todas as
   versões e NTs, viram regras e tabelas consultáveis. Relações entre eventos e tabelas usadas por cada evento
   são derivadas dos campos do XSD, que citam campos de outros eventos e as tabelas.
+- **Mudanças:** o histórico de versões responde o que entrou, mudou ou saiu do site desde uma data, e a
+  comparação entre dois pacotes responde o que mudou na norma (campos, regras e tabelas).
 
 ## Rodando localmente
 
-Requisitos: Python 3.11+, [uv](https://docs.astral.sh/uv/) e Docker.
+Requisitos: Python 3.13+, [uv](https://docs.astral.sh/uv/) e Docker.
 
 ```bash
 uv sync
@@ -43,8 +44,10 @@ uv sync
 docker compose up -d
 ```
 
+Sobe o Postgres (com o schema) e o Ollama. Depois copie a configuração; o padrão já aponta para eles:
+
 ```bash
-cp .env.example .env   # ajuste DATABASE_URL para postgresql://esocial:esocial@localhost:5434/esocial_knowledge
+cp .env.example .env
 ```
 
 Baixar o modelo de embeddings (uma vez):
@@ -92,6 +95,50 @@ Configuração no cliente MCP (ex.: Claude Desktop):
 }
 ```
 
+## Servidor completo (deploy)
+
+O mesmo `docker-compose.yml` sobe tudo num servidor: banco, Ollama (e o download do modelo), o servidor MCP
+em HTTP e a ingestão diária. Gere um token, coloque no `.env` como `MCP_TOKEN` e ajuste `POSTGRES_PASSWORD`:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+```bash
+docker compose --profile servidor up -d --build
+```
+
+- `mcp`: servidor MCP em `http://<host>:8000/mcp` (Streamable HTTP), com `Authorization: Bearer <MCP_TOKEN>`.
+  `/health` responde sem token. Sem `MCP_TOKEN`, o servidor HTTP não sobe.
+- `ingestao`: roda varredura, esquemas, leiautes e embeddings todo dia às `INGESTAO_HORARIO` (padrão 03:17,
+  fuso `INGESTAO_FUSO`, padrão America/Sao_Paulo). Uma trava no banco impede duas ingestões ao mesmo tempo.
+  A primeira varredura completa leva cerca de 1 hora. Para disparar uma fora de hora:
+
+```bash
+docker compose --profile servidor run --rm ingestao python -m especialista_esocial.ingestao -v
+```
+
+Coloque um proxy com HTTPS (Caddy, nginx) na frente da porta 8000 se o servidor for exposto na internet.
+Configuração no cliente MCP, para clientes que aceitam servidor remoto com cabeçalho:
+
+```json
+{
+  "mcpServers": {
+    "especialista-esocial": {
+      "type": "http",
+      "url": "https://seu-servidor/mcp",
+      "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+Fora do compose, a ingestão agendada é o mesmo comando com `--agendar` (`--agora` roda também ao subir):
+
+```bash
+uv run python -m especialista_esocial.ingestao --agendar 03:17 --agora -v
+```
+
 ## Tools
 
 | Tool | Para quê |
@@ -105,20 +152,23 @@ Configuração no cliente MCP (ex.: Claude Desktop):
 | `validar_xml(xml, evento?, versao?, data?)` | Valida o XML contra o XSD oficial (evento e versão vêm do namespace); erros com linha e caminho |
 | `regra(nome?, evento?, busca?, versao?, data?)` | Regras de validação (Anexo II do leiaute): texto integral e eventos a que se aplicam; lista por evento ou por palavras |
 | `tabela(tabela?, codigo?, busca?, parte?, versao?, data?)` | Tabelas de domínio (Anexo I): categorias, naturezas de rubrica, motivos, países... por número ou nome, filtrando por código ou palavras |
+| `mudancas(desde?, tipo_doc?, evento?, versao?, data?, de_versao?, de_data?, parte?)` | Com `desde`: documentos novos, alterados e retirados do site desde a data. Sem `desde`: o que mudou na norma entre dois pacotes (padrão: o vigente contra o anterior) — eventos, campos, regras e tabelas, ou só o que afeta um `evento` |
 
-`evento`, `campo`, `dominio`, `validar_xml`, `regra` e `tabela` usam a mesma "foto" da norma: o pacote XSD
+`evento`, `campo`, `dominio`, `validar_xml`, `regra`, `tabela` e `mudancas` usam a mesma "foto" da norma: o pacote XSD
 em produção na data pedida (padrão: hoje) e o anexo do leiaute da mesma versão até a NT desse pacote.
 
 ## Estrutura
 
 ```text
 src/especialista_esocial/
-├── ingestao/   # varredura (escopo, fetcher, extração, trechos, originais), xsd/esquemas, leiaute/leiautes, embeddings
-├── core/       # leitura: documentos (camada genérica), esquemas (XSD), leiaute (regras, tabelas, relações)
+├── ingestao/   # varredura (escopo, fetcher, extração, trechos, originais), xsd/esquemas, leiaute/leiautes, embeddings, agenda
+├── core/       # leitura: documentos (camada genérica), esquemas (XSD), leiaute (regras, tabelas, relações), mudancas
 ├── infra/      # postgres, embeddings
 ├── tools/      # tools MCP
-└── server.py   # FastMCP
-db/schema.sql   # schema completo
+└── server.py   # FastMCP (STDIO ou HTTP com token, /health)
+db/schema.sql   # schema completo (aplicado pelo Postgres do compose na criação do volume)
+Dockerfile      # imagem única: servidor MCP (padrão) e ingestão
+docker-compose.yml
 tests/          # inclui fixtures reais do gov.br (tests/fixtures/govbr)
 ```
 

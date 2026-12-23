@@ -164,11 +164,14 @@ class _Varredura:
 
             for href, texto in links:
                 destino = escopo.normalizar(href, base=resposta.url_final)
-                if destino and destino not in enfileirados:
+                if not destino:
+                    continue
+                if destino not in enfileirados:
                     enfileirados.add(destino)
                     fila.append(destino)
-                    if texto and destino not in self.titulos_links:
-                        self.titulos_links[destino] = texto[:300]
+                # link com âncora (`regras.html#REGRA_X`) é referência, não o nome da página
+                if texto and "#" not in href and destino not in self.titulos_links:
+                    self.titulos_links[destino] = texto[:300]
         return sementes_ok
 
     async def _preservar(self, url: str) -> None:

@@ -343,3 +343,12 @@ async def test_varredura_parcial_nao_retira_o_resto(pool, originais):
     rel = await varrer(pool, FakeFetcher(_site()), originais, sementes=(SUB,), retirar=False)
     assert rel.retirados == [] and rel.retirada_suspensa == "varredura parcial"
     assert await pool.fetchval("SELECT COUNT(*) FROM fontes WHERE status = 'retirado'") == 0
+
+
+async def test_link_com_ancora_nao_vira_titulo(pool, originais):
+    # no índice do leiaute, `regras.html#REGRA_X` é uma referência; o nome vem do link sem âncora
+    site = _site(
+        sub=(HTML, _pagina("Manuais", f'<a href="{PDF}#pagina-3">Ver página 3</a> <a href="{PDF}">Nota Orientativa</a>'))
+    )
+    await _varrer(pool, originais, site)
+    assert await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", PDF) == "Nota Orientativa"

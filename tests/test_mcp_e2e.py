@@ -219,6 +219,7 @@ class TestMCPProtocol:
             "validar_xml",
             "regra",
             "tabela",
+            "mudancas",
         }
         removidas = {
             "how_to_use", "sumario", "mos", "nts", "busca", "trigger_esocial_update", "esocial_sync_status",
@@ -326,3 +327,70 @@ class TestErrorHandling:
         # Should not crash
         result = await mcp_client.call_tool("buscar", {"consulta": "test'; DROP TABLE regras;--"})
         assert len(result) > 0  # Should return something, even if empty results
+
+
+class TestHttp:
+    """Transporte HTTP de deploy: /health aberto, /mcp exige o MCP_TOKEN."""
+
+    @staticmethod
+    def _porta_livre() -> int:
+        import socket
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    async def _subir(self, env: dict[str, str], *extra: str) -> tuple[asyncio.subprocess.Process, int]:
+        porta = self._porta_livre()
+        processo = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "especialista_esocial", "--transport", "http", "--port", str(porta), *extra,
+            env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        return processo, porta
+
+    @pytest.mark.asyncio
+    async def test_http_com_token(self, seeded_database: str, monkeypatch) -> None:
+        import httpx
+        from fastmcp import Client
+        from fastmcp.client.transports import StreamableHttpTransport
+
+        monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+        env = {**os.environ, "DATABASE_URL": seeded_database, "MCP_TOKEN": "segredo-de-teste"}
+        processo, porta = await self._subir(env)
+        url = f"http://127.0.0.1:{porta}"
+        try:
+            async with httpx.AsyncClient(trust_env=False) as http:
+                for _ in range(100):  # até 10 s para subir
+                    try:
+                        saude = await http.get(f"{url}/health")
+                        break
+                    except httpx.TransportError:
+                        await asyncio.sleep(0.1)
+                assert saude.status_code == 200 and saude.json()["status"] == "ok"
+                sem_token = await http.post(f"{url}/mcp", json={})
+                assert sem_token.status_code == 401
+                token_errado = await http.post(
+                    f"{url}/mcp", json={}, headers={"Authorization": "Bearer outro"}
+                )
+                assert token_errado.status_code == 401
+
+            transporte = StreamableHttpTransport(
+                f"{url}/mcp", headers={"Authorization": "Bearer segredo-de-teste"}
+            )
+            async with Client(transporte) as cliente:
+                nomes = {t.name for t in await cliente.list_tools()}
+                assert {"buscar", "mudancas", "regra"} <= nomes
+                status = await cliente.call_tool("status_base", {})
+                assert "Documentos ativos" in status.content[0].text
+        finally:
+            processo.terminate()
+            await processo.wait()
+
+    @pytest.mark.asyncio
+    async def test_http_sem_token_nao_sobe(self, seeded_database: str) -> None:
+        env = {k: v for k, v in os.environ.items() if k != "MCP_TOKEN"}
+        env["DATABASE_URL"] = seeded_database
+        processo, _ = await self._subir(env)
+        _, erro = await asyncio.wait_for(processo.communicate(), timeout=30)
+        assert processo.returncode == 2
+        assert b"MCP_TOKEN" in erro

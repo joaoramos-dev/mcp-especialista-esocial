@@ -1,26 +1,32 @@
-FROM python:3.11-slim
+# Uma imagem para os dois processos: servidor MCP (padrão) e ingestão agendada.
+FROM python:3.13-slim
+
+RUN pip install --no-cache-dir "uv>=0.9,<1"
+
+ENV PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/app/.venv \
+    PATH="/app/.venv/bin:$PATH" \
+    ORIGINAIS_DIR=/data/originais
 
 WORKDIR /app
 
-# Instalar dependências do sistema
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# Instalar uv para gerenciar deps
-RUN pip install uv
-
-# Copiar arquivos de dependências
+# dependências primeiro (camada reaproveitada enquanto o lock não muda)
 COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-# Instalar dependências (sem dev)
-RUN uv sync --no-dev --frozen
-
-# Copiar código fonte
 COPY src/ ./src/
+COPY db/ ./db/
+RUN uv sync --frozen --no-dev
 
-# Porta do servidor HTTP
+RUN useradd --system --uid 10001 --home /app esocial \
+    && mkdir -p /data/originais && chown esocial /data/originais
+USER esocial
+
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status != 200)"
 
-# Rodar MCP em modo HTTP/SSE
-CMD ["uv", "run", "python", "-m", "especialista_esocial", "--transport", "sse", "--port", "8000", "--host", "0.0.0.0"]
+# HTTP exige MCP_TOKEN. Ingestão: `python -m especialista_esocial.ingestao --agendar 03:17`
+CMD ["python", "-m", "especialista_esocial", "--transport", "http", "--host", "0.0.0.0", "--port", "8000"]
