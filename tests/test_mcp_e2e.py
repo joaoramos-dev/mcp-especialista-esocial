@@ -138,28 +138,23 @@ async def seeded_database(database_url: str):
     await conn.execute(SCHEMA_PATH.read_text())
 
     # Seed test data
+    # Anexos do leiaute (F4): regras e tabelas da S-1.3, sem pacote XSD na base
     await conn.execute("""
-        INSERT INTO eventos (codigo, descricao, status, prerequisitos, regras, relacoes, notas)
-        VALUES
-            ('S-1000', 'Informações do Empregador', 'Ativo', '[]', '[]', '{}', '[]'),
-            ('S-1200', 'Remuneração do trabalhador', 'Ativo', '["S-1000"]', '["REGRA_VALIDA_CPF"]', '{}', '[]'),
-            ('S-2200', 'Cadastramento Inicial do Vínculo', 'Ativo', '["S-1000"]', '[]', '{}', '[]')
-        ON CONFLICT (codigo) DO NOTHING
-    """)
-
-    await conn.execute("""
-        INSERT INTO regras (nome, descricao, eventos, campos)
-        VALUES
-            ('REGRA_VALIDA_CPF', 'Valida CPF do trabalhador', '["S-1200", "S-2200"]', '["cpfTrab"]'),
-            ('REGRA_EXISTE_VINCULO', 'Verifica existência de vínculo', '["S-1200"]', '["matricula"]')
-        ON CONFLICT (nome) DO NOTHING
-    """)
-
-    await conn.execute("""
-        INSERT INTO tabelas_dominio (nome, descricao, valores, eventos)
-        VALUES
-            ('Tabela-01', 'Categorias de Trabalhadores', '[{"codigo": "101", "descricao": "Empregado Geral"}]', '["S-1200"]')
-        ON CONFLICT (nome) DO NOTHING
+        INSERT INTO fontes (id, url, tipo_doc, titulo) VALUES
+            (2, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/leiautes-esocial-versao-s-1-3-nt-08-2026/regras.html',
+             'leiaute', 'Regras'),
+            (3, 'https://www.gov.br/esocial/pt-br/documentacao-tecnica/leiautes-esocial-versao-s-1-3-nt-08-2026/tabelas.html',
+             'leiaute', 'Tabelas');
+        INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao) VALUES
+            (2, 2, repeat('b', 64), 10, 'ok'), (3, 3, repeat('c', 64), 10, 'ok');
+        INSERT INTO leiaute_docs (id, fonte_id, versao_id, tipo, formato, versao_leiaute, nt_ano, nt_numero) VALUES
+            (1, 2, 2, 'regras', 'html', 'S-1.3', 2026, 8), (2, 3, 3, 'tabelas', 'html', 'S-1.3', 2026, 8);
+        INSERT INTO regras (leiaute_id, nome, descricao, eventos) VALUES
+            (1, 'REGRA_VALIDA_CPF', 'Valida CPF do trabalhador', '{S-1200,S-2200}'),
+            (1, 'REGRA_EXISTE_VINCULO', 'Verifica existência de vínculo', '{S-1200}');
+        INSERT INTO tabelas (leiaute_id, numero, nome, colunas, linhas) VALUES
+            (2, '01', 'Categorias de Trabalhadores', '{CÓDIGO,DESCRIÇÃO}',
+             '[["101", "Empregado - Geral"], ["103", "Empregado - Aprendiz"]]');
     """)
 
     # Camada genérica: um documento com dois trechos e uma varredura concluída
@@ -222,14 +217,12 @@ class TestMCPProtocol:
             "campo",
             "dominio",
             "validar_xml",
-            "regras",
-            "tabelas",
-            "relacoes",
-            "versoes",
+            "regra",
+            "tabela",
         }
         removidas = {
             "how_to_use", "sumario", "mos", "nts", "busca", "trigger_esocial_update", "esocial_sync_status",
-            "eventos", "xsd", "enums", "tipos", "contexto",
+            "eventos", "xsd", "enums", "tipos", "contexto", "regras", "tabelas", "relacoes", "versoes",
         }
         assert not (removidas & tool_names)
 
@@ -274,7 +267,8 @@ class TestToolExecution:
         result = await mcp_client.call_tool("status_base")
         content = result[0]["text"]
         assert "concluida" in content
-        assert "Documentos ativos: 1" in content
+        assert "Documentos ativos: 3" in content
+        assert "Anexos do leiaute estruturados (regra, tabela): 2 documentos, versões S-1.3" in content
 
     @pytest.mark.asyncio
     async def test_evento_sem_esquemas_ingeridos_explica(self, mcp_client: MCPClient) -> None:
@@ -284,31 +278,24 @@ class TestToolExecution:
         assert "rode a ingestão" in str(exc_info.value)
 
     @pytest.mark.asyncio
-    async def test_regras_list_mode(self, mcp_client: MCPClient) -> None:
-        """regras(mode='list') returns rules list."""
-        result = await mcp_client.call_tool("regras", {"mode": "list"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        assert "REGRA" in content
+    async def test_regra_por_evento_sem_xsd_usa_o_anexo(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("regra", {"evento": "S-2200"})
+        content = result[0]["text"]
+        assert "Anexo de regras · versão S-1.3 · NT 08/2026" in content
+        assert "REGRA_VALIDA_CPF" in content and "REGRA_EXISTE_VINCULO" not in content
 
     @pytest.mark.asyncio
-    async def test_regras_by_evento(self, mcp_client: MCPClient) -> None:
-        """regras(mode='by_evento', evento='S-1200') returns applicable rules."""
-        result = await mcp_client.call_tool("regras", {"mode": "by_evento", "evento": "S-1200"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        assert "REGRA_VALIDA_CPF" in content
+    async def test_regra_por_nome(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("regra", {"nome": "valida_cpf"})
+        content = result[0]["text"]
+        assert "Eventos: S-1200, S-2200" in content and "Valida CPF do trabalhador" in content
 
     @pytest.mark.asyncio
-    async def test_tabelas_list_mode(self, mcp_client: MCPClient) -> None:
-        """tabelas(mode='list') returns domain tables."""
-        result = await mcp_client.call_tool("tabelas", {"mode": "list"})
-
-        assert len(result) > 0
-        content = result[0].get("text", "")
-        assert "Tabela" in content
+    async def test_tabela_por_codigo(self, mcp_client: MCPClient) -> None:
+        result = await mcp_client.call_tool("tabela", {"tabela": "1", "codigo": "103"})
+        content = result[0]["text"]
+        assert "Tabela 01 — Categorias de Trabalhadores" in content
+        assert "103 | Empregado - Aprendiz" in content and "101 |" not in content
 
 
 class TestToolValidation:
@@ -337,5 +324,5 @@ class TestErrorHandling:
     async def test_special_characters_in_search(self, mcp_client: MCPClient) -> None:
         """Search handles special characters gracefully."""
         # Should not crash
-        result = await mcp_client.call_tool("buscar", {"consulta": "test'; DROP TABLE eventos;--"})
+        result = await mcp_client.call_tool("buscar", {"consulta": "test'; DROP TABLE regras;--"})
         assert len(result) > 0  # Should return something, even if empty results

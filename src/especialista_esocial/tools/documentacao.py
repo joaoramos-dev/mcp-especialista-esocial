@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Annotated
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
+from especialista_esocial.ingestao.xsd import ordem_versao
+
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
@@ -104,6 +106,20 @@ def _formatar_status(st: Status) -> str:
         linhas.append(f"Documentos sem texto extraído (escaneados ou formato não suportado): {st.sem_texto}")
     if st.por_tipo:
         linhas.append("Por tipo: " + ", ".join(f"{t} {n}" for t, n in st.por_tipo.items()))
+    if st.esquemas:
+        versoes = sorted(st.esquemas, key=ordem_versao)
+        linhas.append(
+            f"XSDs estruturados (evento, campo, validar_xml): {sum(st.esquemas.values())} pacotes, versões "
+            + ", ".join(versoes)
+        )
+    if st.anexos:
+        versoes = sorted(st.anexos, key=ordem_versao)
+        linhas.append(
+            f"Anexos do leiaute estruturados (regra, tabela): {sum(st.anexos.values())} documentos, versões "
+            + ", ".join(versoes)
+        )
+    if not st.esquemas and not st.anexos and u is not None:
+        linhas.append("XSDs e anexos do leiaute ainda não estruturados (rode a ingestão completa).")
     return "\n".join(linhas)
 
 

@@ -5,83 +5,6 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- Tabelas legadas, populadas por scripts/ingest.py; saem na F4 (leiaute)
-
--- Eventos eSocial
-CREATE TABLE eventos (
-    id SERIAL PRIMARY KEY,
-    codigo VARCHAR(10) NOT NULL UNIQUE,
-    descricao TEXT NOT NULL,
-    status VARCHAR(50),
-    prerequisitos JSONB DEFAULT '[]',
-    regras JSONB DEFAULT '[]',
-    relacoes JSONB DEFAULT '{}',
-    notas JSONB DEFAULT '[]',
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', codigo), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
-    ) STORED,
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_eventos_tsv ON eventos USING GIN(tsv);
-CREATE INDEX idx_eventos_embedding ON eventos USING hnsw(embedding vector_cosine_ops);
-
--- Regras de validação
-CREATE TABLE regras (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    eventos JSONB DEFAULT '[]',
-    campos JSONB DEFAULT '[]',
-    condicao TEXT,
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', nome), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
-    ) STORED,
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_regras_tsv ON regras USING GIN(tsv);
-CREATE INDEX idx_regras_embedding ON regras USING hnsw(embedding vector_cosine_ops);
-
--- Tabelas de domínio
-CREATE TABLE tabelas_dominio (
-    id SERIAL PRIMARY KEY,
-    nome VARCHAR(100) NOT NULL UNIQUE,
-    descricao TEXT,
-    valores JSONB NOT NULL,
-    eventos JSONB DEFAULT '[]',
-    tsv TSVECTOR GENERATED ALWAYS AS (
-        setweight(to_tsvector('portuguese', nome), 'A') ||
-        setweight(to_tsvector('portuguese', coalesce(descricao, '')), 'B')
-    ) STORED,
-    embedding VECTOR(768)
-);
-
-CREATE INDEX idx_tabelas_tsv ON tabelas_dominio USING GIN(tsv);
-CREATE INDEX idx_tabelas_embedding ON tabelas_dominio USING hnsw(embedding vector_cosine_ops);
-
--- Relações entre eventos
-CREATE TABLE relacoes_eventos (
-    id SERIAL PRIMARY KEY,
-    evento_origem VARCHAR(10) NOT NULL,
-    evento_destino VARCHAR(10) NOT NULL,
-    tipo VARCHAR(50),
-    UNIQUE(evento_origem, evento_destino, tipo)
-);
-
-CREATE INDEX idx_relacoes_origem ON relacoes_eventos(evento_origem);
-CREATE INDEX idx_relacoes_destino ON relacoes_eventos(evento_destino);
-
--- Versões
-CREATE TABLE versoes (
-    id SERIAL PRIMARY KEY,
-    versao VARCHAR(20) NOT NULL UNIQUE,
-    data_vigencia DATE,
-    changelog JSONB
-);
-
 -- =====================================================================
 -- Camada genérica (docs/arquitetura.md, Q2/Q3/Q5/Q8/Q9/Q10)
 -- Escrita apenas pelo módulo de ingestão; o servidor MCP só lê.
@@ -244,3 +167,46 @@ CREATE TABLE tipos_simples (
     PRIMARY KEY (tipos_sha, nome)
 );
 CREATE INDEX idx_tipos_simples_nome ON tipos_simples(lower(nome));
+
+-- =====================================================================
+-- Camada estruturada: anexos do leiaute (docs/arquitetura.md, F4)
+-- Derivada dos anexos "Regras" e "Tabelas" (HTML e PDF) capturados pela varredura
+-- (ingestao/leiautes.py). Relações entre eventos e tabelas usadas por campo são
+-- derivadas dos campos dos XSDs na leitura.
+-- =====================================================================
+
+-- Um anexo do leiaute (versão vigente de uma fonte) já estruturado
+CREATE TABLE leiaute_docs (
+    id SERIAL PRIMARY KEY,
+    fonte_id INTEGER NOT NULL UNIQUE REFERENCES fontes(id) ON DELETE CASCADE,
+    versao_id INTEGER NOT NULL REFERENCES documentos_versao(id) ON DELETE CASCADE,
+    tipo VARCHAR(10) NOT NULL CHECK (tipo IN ('regras', 'tabelas')),
+    formato VARCHAR(4) NOT NULL CHECK (formato IN ('html', 'pdf')),
+    versao_leiaute VARCHAR(20),          -- NULL: versão não identificada (não é usado)
+    nt_ano INTEGER,
+    nt_numero INTEGER,
+    rev SMALLINT NOT NULL DEFAULT 0,
+    rev_data DATE,
+    beta BOOLEAN NOT NULL DEFAULT FALSE,
+    erro TEXT                            -- extração falhou nesta versão: não tenta de novo até mudar
+);
+CREATE INDEX idx_leiaute_docs_versao ON leiaute_docs(tipo, versao_leiaute);
+
+CREATE TABLE regras (
+    leiaute_id INTEGER NOT NULL REFERENCES leiaute_docs(id) ON DELETE CASCADE,
+    nome VARCHAR(150) NOT NULL,
+    descricao TEXT NOT NULL,
+    eventos TEXT[] NOT NULL DEFAULT '{}', -- só o HTML lista; na leitura soma-se o que os XSDs indicam
+    PRIMARY KEY (leiaute_id, nome)
+);
+CREATE INDEX idx_regras_nome ON regras(nome);
+
+CREATE TABLE tabelas (
+    leiaute_id INTEGER NOT NULL REFERENCES leiaute_docs(id) ON DELETE CASCADE,
+    numero CHAR(2) NOT NULL,
+    nome TEXT NOT NULL,
+    colunas TEXT[] NOT NULL DEFAULT '{}',
+    linhas JSONB NOT NULL,               -- HTML: células por coluna; PDF: [código, texto]
+    texto TEXT NOT NULL DEFAULT '',      -- PDF: texto integral da tabela
+    PRIMARY KEY (leiaute_id, numero)
+);

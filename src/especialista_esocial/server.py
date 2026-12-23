@@ -15,16 +15,13 @@ from fastmcp import FastMCP
 
 from especialista_esocial.core.documentos import BaseDocumentos
 from especialista_esocial.core.esquemas import BaseEsquemas
-from especialista_esocial.core.repository import EsocialRepository
+from especialista_esocial.core.leiaute import BaseLeiaute
 from especialista_esocial.infra.embeddings import OllamaEmbedder
 from especialista_esocial.infra.postgres import PostgresAdapter
 from especialista_esocial.tools import (
     register_documentacao,
     register_esquemas,
-    register_regras,
-    register_relacoes,
-    register_tabelas,
-    register_versoes,
+    register_leiaute,
 )
 
 if TYPE_CHECKING:
@@ -34,14 +31,14 @@ logger = logging.getLogger(__name__)
 
 VERSAO = "2.0.0"
 
-repo: EsocialRepository | None = None
 base: BaseDocumentos | None = None
 esquemas: BaseEsquemas | None = None
+leiaute: BaseLeiaute | None = None
 
 
 @asynccontextmanager
 async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
-    global repo, base, esquemas
+    global base, esquemas, leiaute
 
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
@@ -49,14 +46,14 @@ async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
 
     logger.info("Conectando ao PostgreSQL...")
     adapter = await PostgresAdapter.create(dsn)
-    repo = EsocialRepository(adapter)
     embedder = OllamaEmbedder()  # OLLAMA_HOST; fora do ar, buscar() segue só textual
     base = BaseDocumentos(adapter.pool, embedder)
     esquemas = BaseEsquemas(adapter.pool)
+    leiaute = BaseLeiaute(adapter.pool, esquemas)
     logger.info("eSocial MCP pronto")
 
     try:
-        yield {"repo": repo, "base": base, "esquemas": esquemas}
+        yield {"base": base, "esquemas": esquemas, "leiaute": leiaute}
     finally:
         await embedder.close()
         await adapter.close()
@@ -69,17 +66,13 @@ server = FastMCP(
     instructions=(
         "Especialista na documentação oficial do eSocial (gov.br): leiautes, MOS, notas técnicas, "
         "notas orientativas, XSDs e manuais. Comece por buscar(); leia com documento(). "
-        "Para a estrutura do XML (campos, tipos, valores permitidos) use evento(), campo() e dominio(); "
-        "para conferir um XML, validar_xml(). status_base() diz quando a base foi atualizada."
+        "Para a estrutura do XML (campos, tipos, valores permitidos, dependências entre eventos) use "
+        "evento(), campo() e dominio(); regras de validação com regra(); tabelas de domínio (categorias, "
+        "naturezas de rubrica, motivos...) com tabela(); para conferir um XML, validar_xml(). "
+        "status_base() diz quando a base foi atualizada."
     ),
     lifespan=lifespan,
 )
-
-
-def get_repo() -> EsocialRepository:
-    if repo is None:
-        raise RuntimeError("Repository não inicializado")
-    return repo
 
 
 def get_base() -> BaseDocumentos:
@@ -94,13 +87,15 @@ def get_esquemas() -> BaseEsquemas:
     return esquemas
 
 
+def get_leiaute() -> BaseLeiaute:
+    if leiaute is None:
+        raise RuntimeError("Base do leiaute não inicializada")
+    return leiaute
+
+
 register_documentacao(server, get_base)
-register_esquemas(server, get_esquemas)
-# Tools legadas, sobre tabelas populadas por scripts/ingest.py: substituídas na F4 (leiaute) e F5
-register_regras(server, get_repo)
-register_tabelas(server, get_repo)
-register_relacoes(server, get_repo)
-register_versoes(server, get_repo)
+register_esquemas(server, get_esquemas, get_leiaute)
+register_leiaute(server, get_leiaute)
 
 
 async def main() -> None:

@@ -11,5 +11,7 @@ Retrato real de páginas e arquivos de `https://www.gov.br/esocial/`, capturado 
 | `pacote-de-comunicacao-esocial-v1-6.zip` | `.../manuais/pacote-de-comunicacao-esocial-v1-6.zip` | Nomes internos em cp437, XSDs e WSDLs |
 | `2025-11-24_esquemas_xsd_v_s_01_03_00.zip` | `.../manuais/2025-11-24_esquemas_xsd_v_s_01_03_00.zip` | XSDs do leiaute S-1.3 |
 | `leiaute-s-1-3-nt-08-2026.trecho.html` | `.../leiautes-esocial-versao-s-1-3-nt-08-2026/index.html` | **Recortado**: cabeçalho + S-1000 e S-1005 (original tem 2,4 MB) |
+| `leiaute-s-1-3-nt-08-2026.regras.trecho.html` | `.../leiautes-esocial-versao-s-1-3-nt-08-2026/regras.html` | **Recortado**: 3 regras e seus modais de eventos |
+| `leiaute-s-1-3-nt-08-2026.tabelas.trecho.html` | `.../leiautes-esocial-versao-s-1-3-nt-08-2026/tabelas.html` | **Recortado**: Tabela 01 (12 linhas, com rowspan) e Tabela 05 |
 | `entes-federados-responsaveis.csv` | `.../manuais/entes-federados-responsaveis.csv` | **Recortado**: primeiras 40 linhas |
 | `robots.txt` | `https://www.gov.br/robots.txt` | |

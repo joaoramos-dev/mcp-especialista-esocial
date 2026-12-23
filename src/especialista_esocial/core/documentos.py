@@ -150,6 +150,8 @@ class Status:
     trechos: int
     sem_texto: int
     com_embedding: int = 0
+    esquemas: dict[str, int] = field(default_factory=dict)  # versão do leiaute → pacotes XSD
+    anexos: dict[str, int] = field(default_factory=dict)  # versão do leiaute → anexos estruturados
 
 
 def _normalizar_evento(evento: str) -> str:
@@ -394,8 +396,23 @@ class BaseDocumentos:
               (SELECT COUNT(*) FROM documentos_versao WHERE vigente AND status_extracao <> 'ok') AS sem_texto
             """
         )
+        esquemas = {
+            r["v"]: r["n"]
+            for r in await self.pool.fetch(
+                "SELECT versao_leiaute AS v, COUNT(*) AS n FROM pacotes_xsd GROUP BY 1"
+            )
+        }
+        anexos = {
+            r["v"]: r["n"]
+            for r in await self.pool.fetch(
+                """SELECT versao_leiaute AS v, COUNT(*) AS n FROM leiaute_docs
+                   WHERE erro IS NULL AND versao_leiaute IS NOT NULL GROUP BY 1"""
+            )
+        }
         return Status(
             ultima=varredura,
+            esquemas=esquemas,
+            anexos=anexos,
             por_tipo=por_tipo,
             retirados=contagens["retirados"],
             versoes=contagens["versoes"],

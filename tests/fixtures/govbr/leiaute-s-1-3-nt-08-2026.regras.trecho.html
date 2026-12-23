@@ -1,0 +1,469 @@
+﻿<!DOCTYPE html>
+
+<html lang="pt">
+<head>
+
+
+<title>eSocial versão S-1.3 - Regras</title>
+
+
+
+</head>
+<body>
+<section id="folha-rosto">
+<img alt="Logomarca do eSocial" class="center" src="esocial-full.png"/>
+<h1 class="title has-text-centered is-3">ANEXO II DOS LEIAUTES DO eSOCIAL<br/>REGRAS DE VALIDAÇÃO</h1>
+<h1 class="title has-text-centered is-3">Versão S-1.3 (cons. até NT 08/2026)</h1>
+</section>
+<section class="section">
+<div class="container is-fluid">
+<h1 class="title has-text-centered is-1">eSocial versão S-1.3 - Regras (cons. até NT 08/2026)</h1>
+
+<div class="modal" id="r_REGRA_ADMISSAO_VALIDA_DT_ADM">
+<div class="modal-background"></div>
+<div class="modal-card">
+<header class="modal-card-head">
+<p class="modal-card-title">REGRA_ADMISSAO_VALIDA_DT_ADM</p>
+<button aria-label="close" class="delete"></button>
+</header>
+<div class="modal-card-body">
+<ul><li><a href="index.html#2190">evtAdmPrelim</a></li>
+<li><a href="index.html#2200">evtAdmissao</a></li>
+<li><a href="index.html#8200">evtAnotJud</a></li></ul>
+</div>
+</div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="modal" id="r_REGRA_EXTEMP_REINTEGRACAO">
+<div class="modal-background"></div>
+<div class="modal-card">
+<header class="modal-card-head">
+<p class="modal-card-title">REGRA_EXTEMP_REINTEGRACAO</p>
+<button aria-label="close" class="delete"></button>
+</header>
+<div class="modal-card-body">
+<ul><li><a href="index.html#2200">evtAdmissao</a></li>
+<li><a href="index.html#2205">evtAltCadastral</a></li>
+<li><a href="index.html#2206">evtAltContratual</a></li>
+<li><a href="index.html#2210">evtCAT</a></li>
+<li><a href="index.html#2220">evtMonit</a></li>
+<li><a href="index.html#2221">evtToxic</a></li>
+<li><a href="index.html#2230">evtAfastTemp</a></li>
+<li><a href="index.html#2231">evtCessao</a></li>
+<li><a href="index.html#2240">evtExpRisco</a></li>
+<li><a href="index.html#2298">evtReintegr</a></li>
+<li><a href="index.html#2299">evtDeslig</a></li></ul>
+</div>
+</div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="modal" id="r_REGRA_VALIDA_EMPREGADOR">
+<div class="modal-background"></div>
+<div class="modal-card">
+<header class="modal-card-head">
+<p class="modal-card-title">REGRA_VALIDA_EMPREGADOR</p>
+<button aria-label="close" class="delete"></button>
+</header>
+<div class="modal-card-body">
+<ul><li><a href="index.html#1000">evtInfoEmpregador</a></li>
+<li><a href="index.html#1200">evtRemun</a></li>
+<li><a href="index.html#1202">evtRmnRPPS</a></li>
+<li><a href="index.html#1207">evtBenPrRP</a></li>
+<li><a href="index.html#1210">evtPgtos</a></li>
+<li><a href="index.html#1260">evtComProd</a></li>
+<li><a href="index.html#1270">evtContratAvNP</a></li>
+<li><a href="index.html#1280">evtInfoComplPer</a></li>
+<li><a href="index.html#1298">evtReabreEvPer</a></li>
+<li><a href="index.html#1299">evtFechaEvPer</a></li>
+<li><a href="index.html#2190">evtAdmPrelim</a></li>
+<li><a href="index.html#2200">evtAdmissao</a></li>
+<li><a href="index.html#2298">evtReintegr</a></li>
+<li><a href="index.html#2299">evtDeslig</a></li>
+<li><a href="index.html#2300">evtTSVInicio</a></li>
+<li><a href="index.html#2399">evtTSVTermino</a></li>
+<li><a href="index.html#2500">evtProcTrab</a></li>
+<li><a href="index.html#2501">evtContProc</a></li>
+<li><a href="index.html#2555">evtConsolidContProc</a></li>
+<li><a href="index.html#3000">evtExclusao</a></li>
+<li><a href="index.html#3500">evtExcProcTrab</a></li></ul>
+</div>
+</div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+<table class="table is-fullwidth is-bordered regras">
+<tbody>
+<tr>
+<th>Nome</th>
+<th>Descrição</th>
+</tr>
+
+<tr>
+<td id="REGRA_ADMISSAO_VALIDA_DT_ADM"><a title="Ver ocorrências"><strong>REGRA_ADMISSAO_VALIDA_DT_ADM</strong></a></td>
+<td>1) No caso dos eventos S-2190, S-2200 e S-8200, a data de admissão do trabalhador, informada no campo {dtAdm}:<br/>
+a) Não pode ser posterior a 30 (trinta) dias da data atual.<br/>
+b) Para a categoria [103] (aprendiz), deve ser igual ou posterior a 20/12/2000.<br/>
+c) Para a categoria [105] (contrato a termo firmado nos termos da Lei 9.601/1998), deve ser igual ou posterior a 22/01/1998.<br/>
+d) Para as categorias [107, 108], deve ser igual ou anterior a 20/04/2020.<br/>
+2) No caso do evento S-2200:<br/>
+a) A data de entrada em exercício pelo servidor, informada no campo {dtExercicio}, não pode ser posterior a 30 (trinta) dias da data atual.<br/>
+b) Em caso de transferência, a data informada no campo {sucessaoVinc/dtTransf} ou {transfDom/dtTransf} não pode ser posterior a 30 (trinta) dias da data atual.</td>
+</tr>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<tr>
+<td id="REGRA_EXTEMP_REINTEGRACAO"><a title="Ver ocorrências"><strong>REGRA_EXTEMP_REINTEGRACAO</strong></a></td>
+<td>Quando houver demissão (ou baixa judicial) e reintegração de um empregado, o novo período contratual preserva a matrícula do período anterior e o empregado é considerado reintegrado desde o dia posterior à data de desligamento; contudo, os eventos de um período não podem ter suas datas de ocorrência retificadas, de modo que sejam deslocados do período anterior ao desligamento ou baixa judicial ao período posterior à reintegração e vice-versa, ainda que sejam atendidos aos requisitos da <a href="#REGRA_EVENTOS_EXTEMP">REGRA_EVENTOS_EXTEMP</a>.<br/>
+Também não é possível retificar a data de desligamento (S-2200, S-2299 ou S-8299) quando houver reintegração em data posterior e se existir evento não periódico no período entre o dia posterior à data de desligamento do evento original e a data de desligamento do evento retificado.</td>
+</tr>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<tr>
+<td id="REGRA_VALIDA_EMPREGADOR"><a title="Ver ocorrências"><strong>REGRA_VALIDA_EMPREGADOR</strong></a></td>
+<td>1) Se {tpInsc} do empregador for igual a [1] (CNPJ):<br/>
+a) O evento não deve ser permitido se a natureza jurídica do declarante for igual a [119-8, 212-7, 228-3, 303-4, 310-7, 323-9, 324-7, 329-8, 402-2, 408-1, 409-0, 411-1, 412-0];<br/>
+b) Aplicar <a href="#REGRA_VALIDA_CNPJ">REGRA_VALIDA_CNPJ</a> para o CNPJ informado em {nrInsc}.<br/>
+2) Se {tpInsc} do empregador for igual a [2] (CPF), o CPF indicado no campo {nrInsc} deve existir na base da RFB e obedecer às seguintes condições:<br/>
+a) Se estiver com a situação cadastral "cancelada":<br/>
+a1) No caso de evento de tabela, {fimValid} deve ser igual ou anterior ao mês/ano da data da situação cadastral (se {fimValid} não estiver informado, o mês/ano corrente deve ser igual ou anterior ao mês/ano da data da situação cadastral);<br/>
+a2) No caso de evento não periódico, a data de ocorrência do evento deve ser igual ou anterior à data da situação cadastral;<br/>
+a3) No caso de evento periódico, {perApur} deve ser igual ou anterior ao mês/ano da data da situação cadastral;<br/>
+b) Não pode estar anulado.<br/>
+OBS.: A alínea "a" de ambos os itens acima não deve ser executada quando se tratar dos eventos S-1298 e S-3000. A alínea "a" do item 1) também não deve ser executada quando se tratar dos eventos S-2299 e S-2399.</td>
+</tr>
+
+
+
+
+
+
+
+
+
+
+
+</tbody>
+</table>
+</div>
+</section>
+<nav class="navbar is-fixed-bottom has-shadow is-hidden-print" id="navbarBottom">
+<div class="navbar-brand">
+<a class="navbar-item" href="index.html">
+<img alt="Logomarca do eSocial" height="50" src="esocial-vertical.jpg"/>
+</a>
+</div>
+<div class="navbar-menu" id="navbarExample">
+<div class="navbar-start">
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Tabelas</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtInfoEmpregador">S-1000 - Informações do Empregador/Contribuinte/Órgão Público</a>
+<a class="navbar-item" href="index.html#evtTabEstab">S-1005 - Tabela de Estabelecimentos, Obras ou Unidades de Órgãos Públicos</a>
+<a class="navbar-item" href="index.html#evtTabRubrica">S-1010 - Tabela de Rubricas</a>
+<a class="navbar-item" href="index.html#evtTabLotacao">S-1020 - Tabela de Lotações Tributárias</a>
+<a class="navbar-item" href="index.html#evtTabProcesso">S-1070 - Tabela de Processos Administrativos/Judiciais</a>
+</div>
+</div>
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Periódicos</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtRemun">S-1200 - Remuneração de Trabalhador vinculado ao Regime Geral de Previd. Social</a>
+<a class="navbar-item" href="index.html#evtRmnRPPS">S-1202 - Remuneração de Servidor vinculado ao Regime Próprio de Previd. Social</a>
+<a class="navbar-item" href="index.html#evtBenPrRP">S-1207 - Benefícios - Entes Públicos</a>
+<a class="navbar-item" href="index.html#evtPgtos">S-1210 - Pagamentos de Rendimentos do Trabalho</a>
+<a class="navbar-item" href="index.html#evtComProd">S-1260 - Comercialização da Produção Rural Pessoa Física</a>
+<a class="navbar-item" href="index.html#evtContratAvNP">S-1270 - Contratação de Trabalhadores Avulsos Não Portuários</a>
+<a class="navbar-item" href="index.html#evtInfoComplPer">S-1280 - Informações Complementares aos Eventos Periódicos</a>
+<a class="navbar-item" href="index.html#evtReabreEvPer">S-1298 - Reabertura dos Eventos Periódicos</a>
+<a class="navbar-item" href="index.html#evtFechaEvPer">S-1299 - Fechamento dos Eventos Periódicos</a>
+</div>
+</div>
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Não Periódicos</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtAdmPrelim">S-2190 - Registro Preliminar de Trabalhador</a>
+<a class="navbar-item" href="index.html#evtAdmissao">S-2200 - Cadastramento Inicial do Vínculo e Admissão/Ingresso de Trabalhador</a>
+<a class="navbar-item" href="index.html#evtAltCadastral">S-2205 - Alteração de Dados Cadastrais do Trabalhador</a>
+<a class="navbar-item" href="index.html#evtAltContratual">S-2206 - Alteração de Contrato de Trabalho/Relação Estatutária</a>
+<a class="navbar-item" href="index.html#evtCAT">S-2210 - Comunicação de Acidente de Trabalho</a>
+<a class="navbar-item" href="index.html#evtMonit">S-2220 - Monitoramento da Saúde do Trabalhador</a>
+<a class="navbar-item" href="index.html#evtToxic">S-2221 - Exame Toxicológico do Motorista Profissional Empregado</a>
+<a class="navbar-item" href="index.html#evtAfastTemp">S-2230 - Afastamento Temporário</a>
+<a class="navbar-item" href="index.html#evtCessao">S-2231 - Cessão/Exercício em Outro Órgão</a>
+<a class="navbar-item" href="index.html#evtExpRisco">S-2240 - Condições Ambientais do Trabalho - Agentes Nocivos</a>
+<a class="navbar-item" href="index.html#evtReintegr">S-2298 - Reintegração/Outros Provimentos</a>
+<a class="navbar-item" href="index.html#evtDeslig">S-2299 - Desligamento</a>
+<a class="navbar-item" href="index.html#evtTSVInicio">S-2300 - Trabalhador Sem Vínculo de Emprego/Estatutário - Início</a>
+<a class="navbar-item" href="index.html#evtTSVAltContr">S-2306 - Trabalhador Sem Vínculo de Emprego/Estatutário - Alteração Contratual</a>
+<a class="navbar-item" href="index.html#evtTSVTermino">S-2399 - Trabalhador Sem Vínculo de Emprego/Estatutário - Término</a>
+<a class="navbar-item" href="index.html#evtExclusao">S-3000 - Exclusão de Eventos</a>
+<a class="navbar-item" href="index.html#evtAnotJud">S-8200 - Anotação Judicial do Vínculo</a>
+<a class="navbar-item" href="index.html#evtBaixa">S-8299 - Baixa Judicial do Vínculo</a>
+</div>
+</div>
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Benefícios</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtCdBenefIn">S-2400 - Cadastro de Beneficiário - Entes Públicos - Início</a>
+<a class="navbar-item" href="index.html#evtCdBenefAlt">S-2405 - Cadastro de Beneficiário - Entes Públicos - Alteração</a>
+<a class="navbar-item" href="index.html#evtCdBenIn">S-2410 - Cadastro de Benefício - Entes Públicos - Início</a>
+<a class="navbar-item" href="index.html#evtCdBenAlt">S-2416 - Cadastro de Benefício - Entes Públicos - Alteração</a>
+<a class="navbar-item" href="index.html#evtReativBen">S-2418 - Reativação de Benefício - Entes Públicos</a>
+<a class="navbar-item" href="index.html#evtCdBenTerm">S-2420 - Cadastro de Benefício - Entes Públicos - Término</a>
+</div>
+</div>
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Proc. Trabalhista</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtProcTrab">S-2500 - Processo Trabalhista</a>
+<a class="navbar-item" href="index.html#evtContProc">S-2501 - Informações de Tributos Decorrentes de Processo Trabalhista</a>
+<a class="navbar-item" href="index.html#evtConsolidContProc">S-2555 - Solicitação de Consolidação das Informações de Tributos Decorrentes de Processo Trabalhista</a>
+<a class="navbar-item" href="index.html#evtExcProcTrab">S-3500 - Exclusão de Eventos - Processo Trabalhista</a>
+<a class="navbar-item" href="index.html#evtTribProcTrab">S-5501 - Informações Consolidadas de Tributos Decorrentes de Processo Trabalhista</a>
+<a class="navbar-item" href="index.html#evtFGTSProcTrab">S-5503 - Informações do FGTS por Trabalhador em Processo Trabalhista</a>
+</div>
+</div>
+<div class="navbar-item has-dropdown has-dropdown-up is-hoverable">
+<a class="navbar-link" href="">Totalizadores</a>
+<div class="navbar-dropdown">
+<a class="navbar-item" href="index.html#evtBasesTrab">S-5001 - Informações das Contribuições Sociais por Trabalhador</a>
+<a class="navbar-item" href="index.html#evtIrrfBenef">S-5002 - Imposto de Renda Retido na Fonte por Trabalhador</a>
+<a class="navbar-item" href="index.html#evtBasesFGTS">S-5003 - Informações do FGTS por Trabalhador</a>
+<a class="navbar-item" href="index.html#evtCS">S-5011 - Informações das Contribuições Sociais Consolidadas por Contribuinte</a>
+<a class="navbar-item" href="index.html#evtIrrf">S-5012 - Imposto de Renda Retido na Fonte Consolidado por Contribuinte</a>
+<a class="navbar-item" href="index.html#evtFGTS">S-5013 - Informações do FGTS Consolidadas por Contribuinte</a>
+</div>
+</div>
+<div class="navbar-item">
+<a href="tabelas.html">Tabelas do eSocial</a>
+</div>
+<div class="navbar-item">
+<a href="regras.html">Regras de Validação</a>
+</div>
+</div>
+<div class="navbar-end">
+<div class="navbar-item">
+<div class="field">
+<div class="control">
+<input class="input" id="ir" placeholder="Vá para um item" title="Informe o número do evento, da tabela ou uma regra" type="text"/>
+</div>
+</div>
+</div>
+</div>
+</div>
+</nav>
+<input id="copiador" type="text"/>
+
+</body>
+</html>

@@ -12,6 +12,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 from lxml import etree
@@ -38,9 +39,10 @@ class Extraido:
     secoes: list[Secao] = field(default_factory=list)
     links: list[tuple[str, str]] = field(
         default_factory=list
-    )  # (href cru, texto do link); o chamador normaliza
+    )  # (href absoluto, texto do link); o chamador normaliza
     filhos: list[tuple[str, bytes]] = field(default_factory=list)  # itens de ZIP: (caminho, bytes)
     publicado_em: str | None = None  # "Publicado em ..."/"Atualizado em ..." (Plone)
+    base: str | None = None  # <base href> da página, se houver
     erro: str | None = None
 
 
@@ -77,6 +79,9 @@ def extrair(url: str, content_type: str, conteudo: bytes) -> Extraido:
         resultado = extrator(conteudo)
     except Exception as e:  # arquivo corrompido não pode parar a varredura
         return Extraido(status="erro", erro=f"{type(e).__name__}: {e}"[:500])
+    if resultado.links:
+        base = urljoin(url, resultado.base) if resultado.base else _base_padrao(url)
+        resultado.links = [(urljoin(base, h), t) for h, t in resultado.links]
     if (
         resultado.status == "ok"
         and not any(s.texto for s in resultado.secoes)
@@ -87,6 +92,17 @@ def extrair(url: str, content_type: str, conteudo: bytes) -> Extraido:
 
 
 # --- HTML -------------------------------------------------------------------
+
+
+def _base_padrao(url: str) -> str:
+    """Base dos links relativos de uma página sem <base href>.
+
+    A URL canônica perde o "/index.html" (escopo.normalizar): um HTML estático publicado
+    numa pasta do gov.br (ex.: leiautes S-1.x, com links para "regras.html") é servido em
+    ".../pasta" e seus links relativos são da pasta. Páginas do Plone trazem <base href>.
+    """
+    caminho = url.split("?", 1)[0]
+    return caminho if extensao(caminho) or caminho.endswith("/") else caminho + "/"
 
 _TITULOS = ["h1", "h2", "h3", "h4"]
 _RUIDO = ["script", "style", "noscript", "nav", "header", "footer", "form", "iframe", "svg"]
@@ -108,6 +124,8 @@ def _html(conteudo: bytes) -> Extraido:
         (a["href"], " ".join(a.get_text(" ", strip=True).split()))
         for a in soup.find_all("a", href=True)
     ]
+
+    base_tag = soup.find("base", href=True)
 
     titulo = ""
     if soup.title and soup.title.string:
@@ -163,7 +181,12 @@ def _html(conteudo: bytes) -> Extraido:
     fechar()
 
     return Extraido(
-        status="ok", titulo=titulo, secoes=secoes, links=links, publicado_em=publicado_em
+        status="ok",
+        titulo=titulo,
+        secoes=secoes,
+        links=links,
+        publicado_em=publicado_em,
+        base=base_tag["href"] if base_tag else None,
     )
 
 

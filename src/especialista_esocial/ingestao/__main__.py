@@ -3,6 +3,7 @@
 Etapas, nesta ordem (escolha com --etapas):
   varredura   baixa do gov.br o que é novo ou mudou
   esquemas    estrutura os XSDs dos pacotes novos (eventos, campos, tipos)
+  leiautes    estrutura os anexos do leiaute novos (regras e tabelas de domínio)
   embeddings  gera os embeddings pendentes para a busca semântica
 
 Variáveis: DATABASE_URL (obrigatória), ORIGINAIS_DIR (padrão ./originais),
@@ -27,6 +28,7 @@ from especialista_esocial.ingestao.embeddings import gerar_embeddings
 from especialista_esocial.ingestao.escopo import SEMENTES
 from especialista_esocial.ingestao.esquemas import atualizar_esquemas
 from especialista_esocial.ingestao.fetcher import HttpFetcher
+from especialista_esocial.ingestao.leiautes import atualizar_leiautes
 from especialista_esocial.ingestao.originais import PastaOriginais
 from especialista_esocial.ingestao.varredura import MAX_URLS, varrer
 
@@ -43,6 +45,8 @@ async def _main(args: argparse.Namespace) -> int:
             codigo = await _varrer(pool, args)
         if "esquemas" in args.etapas:
             await _esquemas(pool)
+        if "leiautes" in args.etapas:
+            await _leiautes(pool)
         if "embeddings" in args.etapas:
             await _embeddings(pool)
     finally:
@@ -89,6 +93,13 @@ async def _esquemas(pool: asyncpg.Pool) -> None:
         print(f"  não estruturado: {url} → {erro}")
 
 
+async def _leiautes(pool: asyncpg.Pool) -> None:
+    r = await atualizar_leiautes(pool, _originais())
+    print(f"Anexos do leiaute: {r.documentos} documentos | {r.regras} regras | {r.tabelas} tabelas")
+    for url, erro in list(r.erros.items())[:10]:
+        print(f"  não estruturado: {url} → {erro}")
+
+
 async def _embeddings(pool: asyncpg.Pool) -> None:
     embedder = OllamaEmbedder()
     try:
@@ -102,7 +113,7 @@ async def _embeddings(pool: asyncpg.Pool) -> None:
         print(f"  Embeddings interrompidos ({r.erro}); a busca segue textual para o que faltou.")
 
 
-ETAPAS = ("varredura", "esquemas", "embeddings")
+ETAPAS = ("varredura", "esquemas", "leiautes", "embeddings")
 
 
 def _etapas(valor: str) -> tuple[str, ...]:
@@ -124,7 +135,7 @@ def main() -> None:
         "--etapas",
         type=_etapas,
         default=ETAPAS,
-        help="etapas separadas por vírgula (padrão: varredura,esquemas,embeddings)",
+        help="etapas separadas por vírgula (padrão: varredura,esquemas,leiautes,embeddings)",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()

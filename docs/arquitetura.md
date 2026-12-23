@@ -1,6 +1,6 @@
 # Arquitetura — MCP Especialista eSocial
 
-> Status: **F1, F2 e F3 implementadas** (varredura, camada genérica, busca híbrida, XSDs estruturados por versão e tools `evento`, `campo`, `dominio`, `validar_xml`). F4–F5 pendentes.
+> Status: **F1 a F4 implementadas** (varredura, camada genérica, busca híbrida, XSDs estruturados por versão, anexos do leiaute e tools `evento`, `campo`, `dominio`, `validar_xml`, `regra`, `tabela`). F5 pendente.
 > Este documento registra as decisões da revisão de arquitetura (Q1–Q16) e é a
 > referência para a reescrita. Quando o código divergir dele, um dos dois está errado.
 
@@ -36,7 +36,7 @@ web services, perguntas frequentes), sempre atualizada e com histórico de vers�
    └─────────────┬──────────────┘
                  │
    ┌─────────────▼──────────────┐
-   │      Servidor MCP          │   só leitura; 8 tools
+   │      Servidor MCP          │   só leitura; 10 tools
    └────────────────────────────┘
 ```
 
@@ -114,15 +114,17 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 
 | # | Decisão |
 |---|---|
-| Q12 | 8 tools, no lugar das 17 atuais. `how_to_use` sai: a descrição de cada tool no MCP é a documentação. |
+| Q12 | 10 tools, no lugar das 17 atuais (eram 8 no desenho; regras e tabelas do leiaute ganharam tools próprias na F4). `how_to_use` sai: a descrição de cada tool no MCP é a documentação. |
 
 | Tool | Para quê |
 |---|---|
 | `buscar(query, tipo_doc?, evento?, versao?)` | Busca híbrida nos trechos de toda a documentação |
 | `documento(id, secao?)` | Ler um documento ou seção inteira |
-| `evento(codigo?, grupo?, versao?, data?)` | Ficha estruturada: campos, regras, versões e pacote programado (tabelas usadas e relações na F4) |
+| `evento(codigo?, grupo?, versao?, data?)` | Ficha estruturada: campos, regras, dependências entre eventos, tabelas usadas, versões e pacote programado |
 | `campo(nome, evento?, versao?, data?)` | Onde o campo aparece, com tipo, tamanho, enum e validação |
-| `dominio(nome, versao?, data?)` | Tipos e enums do XSD (tabelas de domínio do leiaute na F4) |
+| `dominio(nome, versao?, data?)` | Tipos e enums do XSD |
+| `regra(nome?, evento?, busca?, versao?, data?)` | Regras de validação do Anexo II, com os eventos a que se aplicam (F4) |
+| `tabela(tabela?, codigo?, busca?, parte?, versao?, data?)` | Tabelas de domínio do Anexo I (F4) |
 | `mudancas(desde? \| de/para versão)` | O que entrou, mudou ou saiu |
 | `validar_xml(xml, evento?, versao?, data?)` | Valida contra o XSD da versão pedida, vindo da varredura |
 | `status_base()` | Última varredura, contagens e falhas |
@@ -134,7 +136,7 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | **F1 — Base** | Schema novo; crawler; detecção de mudança; pasta de originais; extração de texto (HTML, PDF, ZIP); trechos com FTS; tools `buscar`, `documento` e `status_base` |
 | **F2 — Semântica** | Embeddings via Ollama; busca híbrida (RRF) |
 | **F3 — XSD** ✅ | Extrator estruturado próprio (`ingestao/xsd.py`); tools `evento`, `campo`, `dominio`, `validar_xml` por versão e data (decisões em 4.1) |
-| **F4 — Leiaute** | Extrator de regras de validação, tabelas de domínio e relações entre eventos |
+| **F4 — Leiaute** ✅ | Extrator dos anexos de regras e tabelas (`ingestao/leiaute.py`); tools `regra` e `tabela`; relações e tabelas usadas na ficha do `evento`; tools e tabelas legadas removidas (decisões em 4.2) |
 | **F5 — Histórico e operação** | Tool `mudancas`; agendamento diário; deploy |
 
 **Transição (Q14):** cada tool antiga é removida quando a substituta estiver pronta, sem camada de compatibilidade.
@@ -152,7 +154,21 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | Eventos 2.x | Os XSDs 2.x não trazem o código do evento: uma tabela nome do arquivo → código (`_EVENTO_POR_ARQUIVO`), conferida com os leiautes 2.x. `evtAdesao` e `evtPgtosNI` (sem código conhecido) ficam fora e aparecem como erro no resumo. |
 | Campos | Cada elemento ou atributo com caminho, ocorrência, tipo nomeado, base, facetas (tamanho, padrão, dígitos, limites), valores enumerados e as marcações da documentação (`Validação:`, `REGRA:`, `CONDICAO_GRUPO:`, `CHAVE_GRUPO:`). Tipos e restrições são resolvidos pela cadeia de derivação. |
 | Validação | `validar_xml` usa os XSDs do pacote em memória (includes resolvidos entre os arquivos do pacote, sem rede nem disco). XML com DOCTYPE é recusado (XXE). Um XML que só não tem `ds:Signature` é reportado como estruturalmente válido, com aviso: a assinatura é feita na transmissão. |
-| Tabelas de domínio | Ficam para a F4 (vêm do leiaute, não do XSD); `dominio` cobre os tipos e enumerações do `tipos.xsd`. |
+| Tabelas de domínio | Vêm do leiaute, não do XSD (F4, tool `tabela`); `dominio` cobre os tipos e enumerações do `tipos.xsd`. |
+
+### 4.2 Decisões da F4 (leiaute)
+
+| Tema | Decisão |
+|---|---|
+| Fonte | Os anexos “Regras” (Anexo II) e “Tabelas” (Anexo I) capturados pela varredura: `regras.html`/`tabelas.html` das pastas de leiaute em HTML (S-1.1 em diante) e os PDFs de cada versão e NT (2.2 a S-1.3), soltos ou dentro de ZIPs. Minutas, NDEs, MOS e controles de alteração ficam fora. Na base real: 100 anexos, 5.583 regras e 1.419 tabelas. |
+| Correção no crawler | Páginas HTML estáticas servidas sem barra final (`.../leiautes-esocial-versao-s-1-3-nt-08-2026`) têm links relativos para a própria pasta. A extração passou a respeitar `<base href>` e, sem ele, a tratar caminhos sem extensão como pasta; antes `regras.html`/`tabelas.html` davam 404 e nunca eram capturados. |
+| Extração | HTML: regras pela tabela de regras, eventos de cada regra pelos modais “Ver ocorrências”; tabelas por `<table id="NN">`, com colunas e `rowspan`/`colspan` expandidos. PDF: tira cabeçalhos e rodapés repetidos, junta linhas quebradas (preservando itens de lista), abre uma tabela a cada título “Tabela NN - Nome” (no topo ou no meio da página) e separa linhas pelo código; o texto integral fica guardado como reserva. |
+| Metadados | Versão, NT e revisão vêm da URL (nome do arquivo ou pasta do HTML); o texto do documento só completa. Versões 2.x sem zeros (2.4.02 → 2.4.2), como nos XSDs. |
+| Ingestão | Etapa `leiautes` (depois de `esquemas`): estrutura só as fontes cuja versão vigente ainda não está em `leiaute_docs`. Uma falha de extração fica gravada com o erro e só é tentada de novo quando o documento mudar. |
+| Escolha do anexo | Acompanha o pacote XSD escolhido para versão e data: mesma versão do leiaute, NT ≤ NT do pacote, depois revisão, depois não-beta, depois HTML antes de PDF. Assim regra, tabela e estrutura do XML vêm da mesma “foto” da norma. Versão sem pacote XSD usa o anexo mais recente dela. |
+| Eventos da regra | União dos eventos do modal do HTML com os eventos cujos campos citam a regra no XSD do pacote (o PDF não lista eventos). |
+| Relações e tabelas usadas | Derivadas na leitura dos campos do XSD do pacote: `(1000_infoEmpregador_..._classTrib)` em validação/condição/descrição → o evento depende do S-1000; “Tabela 05” → usa a Tabela 05. Sem tabela própria: mudam junto com os XSDs. |
+| Legado removido | Tools `regras`, `tabelas`, `relacoes`, `versoes`; tabelas `eventos`, `regras` (antiga), `tabelas_dominio`, `relacoes_eventos`, `versoes`; `core/repository.py`, `models/`, `scripts/ingest.py` e `scripts/sync_to_fly.py`. `status_base` passou a listar as versões estruturadas (XSD e anexos). |
 
 ## 5. Testes (Q16)
 
@@ -169,5 +185,5 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | `relacoes_eventos` e `versoes` nunca são populadas | Versões derivadas do histórico (Q2/Q8); relações vêm do extrator do leiaute (F4) |
 | Dois caminhos de escrita (`ingest.py` e watcher), um deles com JSONB serializado duas vezes | Ingestão é o único módulo que escreve (Q4) |
 | XSDs fora do pacote; `validar_xml` quebra no container | XSD vem da varredura, por versão (Q15) |
-| 17 tools sobrepostas e manual `how_to_use` duplicado | 8 tools orientadas a tarefa (Q12) |
+| 17 tools sobrepostas e manual `how_to_use` duplicado | 10 tools orientadas a tarefa (Q12) |
 | Tool pública dispara scraping e escrita | Servidor só lê (Q4) |

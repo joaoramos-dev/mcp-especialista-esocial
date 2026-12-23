@@ -83,6 +83,19 @@ class TestExtrair:
         assert "Acessibilidade" not in texto  # rodapé/menus ficam de fora
         assert len(r.links) > 100
 
+    def test_links_relativos_de_html_estatico_sao_da_pasta(self):
+        # leiaute S-1.x: servido em ".../leiautes-...-nt-08-2026" (sem /index.html), links para "regras.html"
+        pagina = b"<html><body><a href='regras.html#R1'>R</a><a href='/esocial/pt-br/x'>X</a></body></html>"
+        r = extrair(f"{B}/leiautes-nt-08-2026", "text/html", pagina)
+        assert [h for h, _ in r.links] == [f"{B}/leiautes-nt-08-2026/regras.html#R1", "https://www.gov.br/esocial/pt-br/x"]
+        r = extrair(f"{B}/pasta/pagina.html", "text/html", pagina)
+        assert r.links[0][0] == f"{B}/pasta/regras.html#R1"
+
+    def test_links_relativos_respeitam_base_href(self):
+        pagina = b"<html><head><base href='https://www.gov.br/esocial/pt-br/a/b/'></head><body><a href='c'>C</a></body></html>"
+        r = extrair(f"{B}/qualquer", "text/html", pagina)
+        assert r.links == [("https://www.gov.br/esocial/pt-br/a/b/c", "C")]
+
     def test_data_de_publicacao_do_plone(self):
         r = extrair(f"{B}/x.pdf/view", "text/html", (FIX / "nota-orientativa-s-1-3-03-2025.view.html").read_bytes())
         assert r.publicado_em == "Atualizado em 30/01/2025 16h14"

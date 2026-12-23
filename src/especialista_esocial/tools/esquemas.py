@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         Pacote,
         TipoInfo,
     )
+    from especialista_esocial.core.leiaute import BaseLeiaute, ContextoEvento
 
 CAMPOS_POR_PARTE = 40
 
@@ -137,7 +138,32 @@ def _arvore(campos: list[CampoInfo]) -> list[str]:
     return linhas
 
 
-def _ficha(f: FichaEvento, grupo: str | None, parte: int) -> str:
+def _lista_campos(campos: list[str], maximo: int = 6) -> str:
+    extra = f" +{len(campos) - maximo}" if len(campos) > maximo else ""
+    return ", ".join(campos[:maximo]) + extra
+
+
+def _contexto(f: FichaEvento, ctx: ContextoEvento) -> list[str]:
+    linhas = []
+    if ctx.usa:
+        linhas.append("Depende de (campos validados contra outros eventos):")
+        linhas.extend(f"  {e}: {_lista_campos(c)}" for e, c in ctx.usa.items())
+    if ctx.usado_por:
+        linhas.append(f"Citado por: {', '.join(ctx.usado_por)}")
+    if ctx.tabelas:
+        linhas.append("Tabelas do leiaute usadas:")
+        linhas.extend(
+            f"  Tabela {n}{f' — {nome}' if nome else ''}: {_lista_campos(c)}" for n, nome, c in ctx.tabelas
+        )
+        linhas.append(f"  → tabela('<nº>', versao='{f.pacote.versao_leiaute}')")
+    if ctx.anexo_regras:
+        linhas.append(f"→ regra(evento='{f.evento}') para o texto das regras do evento")
+    if ctx.regras_sem_descricao:
+        linhas.append(f"Regras sem texto no anexo: {', '.join(ctx.regras_sem_descricao)}")
+    return linhas
+
+
+def _ficha(f: FichaEvento, grupo: str | None, parte: int, ctx: ContextoEvento | None = None) -> str:
     linhas = [f"{f.evento} — {f.descricao}", f"{f.arquivo} · {_pacote(f.pacote)}"]
     outras = [v for v in f.versoes if v != f.pacote.versao_leiaute]
     if outras:
@@ -191,6 +217,8 @@ def _ficha(f: FichaEvento, grupo: str | None, parte: int) -> str:
     raiz = next((c for c in f.campos if c.nivel == 0 and c.natureza == "grupo"), None)
     if raiz and raiz.regras:
         linhas.append(f"Regras do evento ({len(raiz.regras)}): {', '.join(raiz.regras)}")
+    if ctx:
+        linhas.extend(_contexto(f, ctx))
     linhas.append("")
     linhas.append(
         f"Campos ({len(f.campos)}) — [ocorrência: 1, 0-1, 1-N…] · * = alternativa (xs:choice):"
@@ -253,7 +281,11 @@ def _dominio(pacote: Pacote, tipos: list[TipoInfo]) -> str:
     return "\n".join(linhas)
 
 
-def register_esquemas(server: FastMCP, get_esquemas: Callable[[], BaseEsquemas]) -> None:
+def register_esquemas(
+    server: FastMCP,
+    get_esquemas: Callable[[], BaseEsquemas],
+    get_leiaute: Callable[[], BaseLeiaute] | None = None,
+) -> None:
     @server.tool(annotations={"readOnlyHint": True})
     async def evento(
         codigo: Annotated[
@@ -275,7 +307,8 @@ def register_esquemas(server: FastMCP, get_esquemas: Callable[[], BaseEsquemas])
         """Ficha estruturada de um evento do eSocial, a partir do XSD oficial.
 
         Mostra a árvore de campos (ocorrência, tipo, tamanho, valores permitidos), as regras do evento,
-        as versões do leiaute em que ele existe e o pacote programado, se houver. Com `grupo`, detalha
+        de quais eventos ele depende e quais o citam, as tabelas do leiaute que usa, as versões em que
+        existe e o pacote programado, se houver. Com `grupo`, detalha
         descrição, condição, chave e validação de cada campo do grupo. Sem `codigo`, lista os eventos.
         """
         base = get_esquemas()
@@ -290,7 +323,11 @@ def register_esquemas(server: FastMCP, get_esquemas: Callable[[], BaseEsquemas])
                 linhas.append("")
                 linhas.append(f"Versões na base: {', '.join(versoes)} → evento(versao='...')")
                 return "\n".join(linhas)
-            return _ficha(await base.evento(codigo, versao, dt), grupo, parte)
+            ficha = await base.evento(codigo, versao, dt)
+            ctx = None
+            if get_leiaute is not None and not grupo:
+                ctx = await get_leiaute().contexto(ficha, dt)
+            return _ficha(ficha, grupo, parte, ctx)
         except NaoEncontrado as e:
             raise ToolError(str(e)) from e
 
@@ -329,8 +366,8 @@ def register_esquemas(server: FastMCP, get_esquemas: Callable[[], BaseEsquemas])
     ) -> str:
         """Tipos e enumerações do tipos.xsd: valores permitidos com descrição, restrições e onde são usados.
 
-        As tabelas de domínio do leiaute (Tabela 01, 03, 21...) ainda não estão estruturadas:
-        para elas, use buscar().
+        Para as tabelas de domínio do leiaute (Tabela 01 - Categorias, Tabela 03 - Naturezas de
+        rubrica...), use tabela().
         """
         try:
             pacote, tipos = await get_esquemas().dominio(nome, versao, _parse_data(data))
