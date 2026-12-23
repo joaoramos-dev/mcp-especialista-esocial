@@ -157,6 +157,31 @@ async def test_gera_um_embedding_por_texto_distinto(pool):
 
 
 @docker_necessario
+async def test_gera_primeiro_os_documentos_da_versao_atual(pool):
+    docs = [
+        (10, "https://www.gov.br/esocial/mos-2-5.pdf", "MOS 2.5"),
+        (11, "https://www.gov.br/esocial/mos-s-1-2.pdf", "MOS S-1.2"),
+        (12, "https://www.gov.br/esocial/x.pdf", "Manual de Orientação do eSocial v. S-1.3"),
+    ]
+    for fid, url, titulo in docs:
+        await pool.execute("INSERT INTO fontes (id, url, tipo_doc, titulo) VALUES ($1, $2, 'mos', $3)", fid, url, titulo)
+        await pool.execute(
+            "INSERT INTO documentos_versao (id, fonte_id, sha256, tamanho, status_extracao) VALUES ($1, $1, $2, 1, 'ok')",
+            fid,
+            str(fid)[-1] * 64,
+        )
+        await pool.execute("INSERT INTO trechos (versao_id, ordem, secao, texto) VALUES ($1, 0, '', $2)", fid, titulo)
+
+    await gerar_embeddings(pool, FakeEmbedder(), lote=1, limite=2)
+    feitos = await pool.fetch("SELECT texto FROM trechos WHERE embedding IS NOT NULL")
+    # S-1.3 (pelo título) e S-1.2 (pelo arquivo) antes dos 4 trechos sem versão e do 2.5
+    assert {r["texto"] for r in feitos} == {"MOS S-1.2", "Manual de Orientação do eSocial v. S-1.3"}
+    await gerar_embeddings(pool, FakeEmbedder(), lote=1, limite=3)  # os 3 textos sem versão; o 2.5 por último
+    pendentes = await pool.fetch("SELECT texto FROM trechos WHERE embedding IS NULL")
+    assert [r["texto"] for r in pendentes] == ["MOS 2.5"]
+
+
+@docker_necessario
 async def test_copia_nova_reaproveita_embedding_existente(pool):
     await gerar_embeddings(pool, FakeEmbedder())
     await pool.execute("INSERT INTO fontes (id, url, tipo_doc) VALUES (5, 'https://www.gov.br/esocial/e.zip!/tipos.xsd', 'xsd')")

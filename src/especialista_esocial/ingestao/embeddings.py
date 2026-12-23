@@ -17,7 +17,32 @@ from especialista_esocial.infra.embeddings import Embedder, ErroEmbedding, vetor
 
 logger = logging.getLogger(__name__)
 
-LOTE = 32
+LOTE = 64  # no nomic-embed-text em CPU (4 núcleos): 4,6 textos/s com 64, 3,6/s com 32
+
+# Ordem de geração: a busca melhora primeiro para a norma atual. Numa base inteira, em CPU, a rodada
+# leva horas; quem consulta no meio dela já acha por sentido os documentos do S-1.3.
+# Versão pelo nome ou título do documento, como em core.documentos.versao_documento:
+# 0 = S-1.3, 1 = S-1.0 a S-1.2, 2 = sem versão (páginas, FAQ, manuais do usuário), 3 = leiautes 2.x.
+_PENDENTES_SQL = r"""
+    WITH prioridade AS (
+        SELECT t.conteudo_md5, MIN(CASE
+            WHEN d ~ '(^|[^a-z0-9])s-?1[.-]3([^0-9]|$)' THEN 0
+            WHEN d ~ '(^|[^a-z0-9])s-?1[.-][0-2]([^0-9]|$)' THEN 1
+            WHEN d ~ '(^|[^0-9./])2[.-][0-9]([^0-9/]|$)' THEN 3
+            ELSE 2 END) AS p
+        FROM trechos t
+        JOIN documentos_versao v ON v.id = t.versao_id
+        JOIN fontes f ON f.id = v.fonte_id,
+        LATERAL (SELECT lower(regexp_replace(f.url, '^.*/', '') || ' ' || COALESCE(f.titulo, '')) AS d) nome
+        WHERE t.embedding IS NULL
+        GROUP BY t.conteudo_md5
+        ORDER BY p, t.conteudo_md5
+        LIMIT $1
+    )
+    SELECT DISTINCT ON (t.conteudo_md5) t.conteudo_md5, t.secao, t.texto, pr.p
+    FROM prioridade pr JOIN trechos t ON t.conteudo_md5 = pr.conteudo_md5 AND t.embedding IS NULL
+    ORDER BY t.conteudo_md5
+"""
 
 
 @dataclass
@@ -59,15 +84,7 @@ async def gerar_embeddings(
     inicio = time.monotonic()
     while limite is None or resumo.gerados < limite:
         tamanho = lote if limite is None else min(lote, limite - resumo.gerados)
-        pendentes = await pool.fetch(
-            """
-            SELECT DISTINCT ON (conteudo_md5) conteudo_md5, secao, texto
-            FROM trechos WHERE embedding IS NULL
-            ORDER BY conteudo_md5
-            LIMIT $1
-            """,
-            tamanho,
-        )
+        pendentes = await pool.fetch(_PENDENTES_SQL, tamanho)
         if not pendentes:
             break
         textos = [f"{p['secao']}\n{p['texto']}" if p["secao"] else p["texto"] for p in pendentes]
