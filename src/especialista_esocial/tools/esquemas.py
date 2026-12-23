@@ -9,19 +9,20 @@ from typing import TYPE_CHECKING, Annotated
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from especialista_esocial.core.esquemas import NaoEncontrado
+from especialista_esocial.core.esquemas import BaseEsquemas, NaoEncontrado
+from especialista_esocial.core.linha_do_tempo import BaseLinhaDoTempo
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
     from especialista_esocial.core.esquemas import (
-        BaseEsquemas,
         CampoInfo,
         FichaEvento,
         Pacote,
         TipoInfo,
     )
     from especialista_esocial.core.leiaute import BaseLeiaute, ContextoEvento
+    from especialista_esocial.core.linha_do_tempo import LinhaCampo, LinhaEvento, Marco
 
 CAMPOS_POR_PARTE = 40
 
@@ -264,6 +265,123 @@ def _campos(pacote: Pacote, nome: str, campos: list[CampoInfo]) -> str:
     return "\n".join(linhas)
 
 
+# --- linha do tempo ------------------------------------------------------------
+
+HISTORIAS_POR_RESPOSTA = 15  # histórias distintas de um campo detalhadas numa resposta
+NOMES_POR_MARCO = 5
+
+
+def _rotulo(p: Pacote) -> str:
+    nt = f" NT {p.nt}" if p.nt else ""
+    if p.producao_em is None:
+        return f"{p.versao_leiaute}{nt}"
+    programado = ", programado" if p.producao_em > date.today() else ""
+    return f"{p.versao_leiaute}{nt} (produção {p.producao_em:%d/%m/%Y}{programado})"
+
+
+def _mudancas_curtas(mudancas: list[tuple[str, str, str]], maximo: int = 4) -> str:
+    partes = []
+    for o_que, antes, depois in mudancas[:maximo]:
+        if not antes or not depois:
+            partes.append(f"{o_que}: {antes or depois}" if len(antes or depois) <= 60 else o_que)
+        elif len(antes) + len(depois) <= 60:
+            partes.append(f"{o_que}: {antes} → {depois}")
+        else:
+            partes.append(f"{o_que} alterada" if o_que.endswith("ção") else f"{o_que} alterado")
+    if len(mudancas) > maximo:
+        partes.append(f"e mais {len(mudancas) - maximo}")
+    return "; ".join(partes)
+
+
+def _marco(m: Marco) -> str:
+    rotulo = _rotulo(m.pacote)
+    if m.o_que == "movido":
+        extra = f"; {_mudancas_curtas(m.mudancas)}" if m.mudancas else ""
+        return f"{rotulo}: mudou de grupo (antes {m.de}){extra}"
+    if m.o_que == "mudou":
+        return f"{rotulo}: mudou — {_mudancas_curtas(m.mudancas)}"
+    if m.o_que == "evento retirado":
+        return f"{rotulo}: saiu junto com o evento"
+    return f"{rotulo}: {m.o_que}"
+
+
+def _historico_campo(nome: str, linhas: list[LinhaCampo]) -> list[str]:
+    historias: dict[tuple, list[LinhaCampo]] = {}
+    for linha in linhas:
+        historias.setdefault(linha.assinatura(), []).append(linha)
+    eventos = sorted({linha.evento for linha in linhas})
+    saida = [
+        f"Linha do tempo de {nome}: {len(linhas)} ocorrência(s) em {len(eventos)} evento(s), "
+        f"{len(historias)} história(s) distinta(s)"
+    ]
+    for grupo in list(historias.values())[:HISTORIAS_POR_RESPOSTA]:
+        saida.append("")
+        saida.extend(f"[{linha.evento}] {linha.caminho}" for linha in grupo[:3])
+        if len(grupo) > 3:
+            saida.append(f"… e mais {len(grupo) - 3} ocorrência(s) com a mesma história")
+        saida.extend(f"  · {_marco(m)}" for m in grupo[0].marcos)
+        if grupo[0].existe:
+            saida.append("  · existe no pacote mais recente")
+    if len(historias) > HISTORIAS_POR_RESPOSTA:
+        saida.append("")
+        saida.append(
+            f"… e mais {len(historias) - HISTORIAS_POR_RESPOSTA} história(s): filtre com evento='S-NNNN'"
+        )
+    return saida
+
+
+def _resumo_historico(nome: str, linhas: list[LinhaCampo]) -> str:
+    marcos = [m for linha in linhas for m in linha.marcos]
+    primeiro = min((m.pacote for m in marcos), key=BaseEsquemas._posicao)
+    com_mudanca = {m.pacote.id for m in marcos if m.o_que != "entrou" or m.pacote.id != primeiro.id}
+    depois = (
+        f"mudanças em {len(com_mudanca)} pacote(s)" if com_mudanca else "sem mudanças desde então"
+    )
+    return f"Linha do tempo: existe desde {_rotulo(primeiro)}; {depois} → campo('{nome}', historico=True)"
+
+
+def _historico_evento(le: LinhaEvento) -> str:
+    def nomes(itens: list[str]) -> str:
+        extra = f" e mais {len(itens) - NOMES_POR_MARCO}" if len(itens) > NOMES_POR_MARCO else ""
+        return ", ".join(itens[:NOMES_POR_MARCO]) + extra
+
+    com_mudanca = sum(1 for m in le.marcos if m.o_que == "mudou")
+    saida = [
+        f"{le.evento} — {le.descricao}",
+        f"Linha do tempo: existe em {le.pacotes} pacote(s); o XSD mudou em {com_mudanca}",
+        "",
+    ]
+    ultimo_mudou = None
+    for m in le.marcos:
+        if m.o_que != "mudou":
+            saida.append(f"{_rotulo(m.pacote)}: {m.o_que}")
+            continue
+        ultimo_mudou = m
+        c = m.comparacao
+        partes = []
+        if c is not None:
+            if c.adicionados:
+                partes.append(f"+ {nomes([x.nome for x in c.adicionados])}")
+            if c.removidos:
+                partes.append(f"− {nomes([x.nome for x in c.removidos])}")
+            if c.movidos:
+                partes.append(f"↔ {nomes([x.para.rsplit('/', 1)[-1] for x in c.movidos])}")
+            if c.alterados:
+                partes.append(f"~ {nomes([x.caminho.rsplit('/', 1)[-1] for x in c.alterados])}")
+        if m.descricao:
+            partes.append("descrição do evento alterada")
+        saida.append(f"{_rotulo(m.pacote)}: {' | '.join(partes)}")
+    if ultimo_mudou is not None:
+        p = ultimo_mudou.pacote
+        data = f", data='{p.producao_em:%Y-%m-%d}'" if p.producao_em else ""
+        saida.append("")
+        saida.append(
+            "+ entrou · − saiu · ↔ mudou de grupo · ~ alterado. Detalhe de um marco: "
+            f"mudancas(evento='{le.evento}', versao='{p.versao_leiaute}'{data})"
+        )
+    return "\n".join(saida)
+
+
 def _dominio(pacote: Pacote, tipos: list[TipoInfo]) -> str:
     linhas = [f"{len(tipos)} tipo(s) do tipos.xsd · {_pacote(pacote)}"]
     for t in tipos:
@@ -303,6 +421,9 @@ def register_esquemas(
         ] = 1,
         versao: _Versao = None,
         data: _Data = None,
+        historico: Annotated[
+            bool, Field(description="Linha do tempo do evento em todos os pacotes, no lugar da ficha")
+        ] = False,
     ) -> str:
         """Ficha estruturada de um evento do eSocial, a partir do XSD oficial.
 
@@ -310,10 +431,14 @@ def register_esquemas(
         de quais eventos ele depende e quais o citam, as tabelas do leiaute que usa, as versões em que
         existe e o pacote programado, se houver. Com `grupo`, detalha
         descrição, condição, chave e validação de cada campo do grupo. Sem `codigo`, lista os eventos.
+        Com `historico`, mostra em que pacotes o evento entrou, mudou (campos que entraram, saíram,
+        mudaram de grupo ou foram alterados) e saiu.
         """
         base = get_esquemas()
         dt = _parse_data(data)
         try:
+            if codigo and historico:
+                return _historico_evento(await BaseLinhaDoTempo(base.pool, base).evento(codigo))
             if not codigo:
                 pacote = await base.pacote(versao, dt)
                 eventos = await base.eventos(pacote)
@@ -341,17 +466,38 @@ def register_esquemas(
         ] = None,
         versao: _Versao = None,
         data: _Data = None,
+        historico: Annotated[
+            bool, Field(description="Linha do tempo do campo em todos os pacotes, no lugar da definição")
+        ] = False,
     ) -> str:
         """Onde um campo do XML aparece e como ele é definido no XSD.
 
         Para cada definição distinta: descrição, tipo, tamanho, padrão, valores permitidos, condição,
         validação e regras, com o caminho completo em cada evento. Nome parcial sugere os parecidos.
+        Com `historico`, mostra em que pacote o campo entrou, mudou, mudou de grupo e saiu; um campo
+        que não existe mais na vigência pedida também responde com a linha do tempo.
         """
+        base = get_esquemas()
+        dt = _parse_data(data)
+        linha_do_tempo = BaseLinhaDoTempo(base.pool, base)
         try:
-            pacote, campos = await get_esquemas().campo(nome, evento, versao, _parse_data(data))
+            pacote, campos = await base.campo(nome, evento, versao, dt)
         except NaoEncontrado as e:
-            raise ToolError(str(e)) from e
-        return _campos(pacote, nome, campos)
+            linhas = await linha_do_tempo.campo(nome, evento)
+            if not linhas:
+                raise ToolError(str(e)) from e
+            onde = f" no {linhas[0].evento}" if evento else ""
+            try:
+                vigencia = _pacote(await base.pacote(versao, dt))
+            except NaoEncontrado:
+                vigencia = "na vigência pedida"
+            cabecalho = f"{linhas[0].marcos[0].caminho.rsplit('/', 1)[-1]} não existe{onde} no {vigencia}."
+            return "\n".join([cabecalho, "", *_historico_campo(nome, linhas)])
+        linhas = await linha_do_tempo.campo(nome, evento)
+        if historico:
+            return "\n".join(_historico_campo(campos[0].nome, linhas))
+        resumo = f"\n\n{_resumo_historico(campos[0].nome, linhas)}" if linhas else ""
+        return _campos(pacote, nome, campos) + resumo
 
     @server.tool(annotations={"readOnlyHint": True})
     async def dominio(

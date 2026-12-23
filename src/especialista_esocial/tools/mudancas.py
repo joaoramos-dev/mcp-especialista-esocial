@@ -11,6 +11,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from especialista_esocial.core.esquemas import NaoEncontrado
+from especialista_esocial.core.mudancas import CampoMudado
 from especialista_esocial.tools.esquemas import _Data, _pacote, _parse_data, _Versao
 
 if TYPE_CHECKING:
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from especialista_esocial.core.leiaute import Anexo
     from especialista_esocial.core.mudancas import (
         BaseMudancas,
-        CampoMudado,
         DocMudado,
         MudancasNorma,
         MudancasSite,
@@ -97,8 +97,8 @@ def _anexo(a: Anexo | None) -> str:
     return f"{a.versao_leiaute}{nt}{rev} ({a.formato.upper()})"
 
 
-def _campo_mudado(c: CampoMudado) -> list[str]:
-    linhas = [f"  ~ {c.caminho}"]
+def _campo_mudado(c: CampoMudado, marca: str = "~") -> list[str]:
+    linhas = [f"  {marca} {c.caminho}"]
     for o_que, antes, depois in c.mudancas:
         if not antes:
             linhas.append(f"      {o_que}: {_corte(depois)}")
@@ -120,7 +120,8 @@ def _norma(m: MudancasNorma, evento: str | None) -> list[str]:
         f"  para: {_pacote(m.para)}",
     ]
     if m.padrao:
-        linhas.append("  (`de` = pacote anterior com XSDs diferentes; escolha outro com de_versao/de_data)")
+        de_qual = f"o XSD do {evento} é diferente" if evento else "os XSDs são diferentes"
+        linhas.append(f"  (`de` = último pacote anterior em que {de_qual}; escolha outro com de_versao/de_data)")
     linhas.extend(f"Aviso: {a}" for a in m.avisos)
 
     linhas.append("")
@@ -138,6 +139,8 @@ def _norma(m: MudancasNorma, evento: str | None) -> list[str]:
                 partes.append(f"+{len(e.adicionados)} campos")
             if e.removidos:
                 partes.append(f"−{len(e.removidos)} campos")
+            if e.movidos:
+                partes.append(f"{len(e.movidos)} movidos de grupo")
             if e.alterados:
                 partes.append(f"{len(e.alterados)} alterados")
             linhas.append(f"  {e.evento} — {e.descricao}: {', '.join(partes) or 'só a ordem dos campos'}")
@@ -151,6 +154,8 @@ def _norma(m: MudancasNorma, evento: str | None) -> list[str]:
                     for c in e.adicionados
                 )
                 linhas.extend(f"  − {c.caminho}" for c in e.removidos)
+                for mv in e.movidos:
+                    linhas.extend(_campo_mudado(CampoMudado(mv.para, [("movido de", "", mv.de), *mv.mudancas]), "↔"))
                 for c in e.alterados:
                     linhas.extend(_campo_mudado(c))
         else:

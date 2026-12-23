@@ -24,6 +24,14 @@ from especialista_esocial.ingestao.xsd import ordem_versao, versao_do_namespace
 MAX_ESQUEMAS_EM_CACHE = 64
 _NS_EVENTO = re.compile(r"/schema/evt/(\w+)/(v[\w]+)$")
 _NS_ASSINATURA = "{http://www.w3.org/2000/09/xmldsig#}Signature"
+# o gov.br republica um pacote com o mesmo nome de arquivo e sufixo novo: x.zip, x-1.zip, x-1-1.zip, x-2.zip
+_SUFIXO_PUBLICACAO = re.compile(r"((?:-\d)+)\.zip$", re.IGNORECASE)
+
+
+def sufixo_publicacao(url: str) -> tuple[int, ...]:
+    """Ordem da publicação de um mesmo arquivo de pacote: () < (1,) < (1, 1) < (2,)."""
+    m = _SUFIXO_PUBLICACAO.search(url)
+    return tuple(int(x) for x in m.group(1).strip("-").split("-")) if m else ()
 
 
 class NaoEncontrado(Exception):
@@ -168,7 +176,26 @@ class BaseEsquemas:
     @staticmethod
     def _chave(p: Pacote) -> tuple:
         nt = tuple(int(x) for x in reversed(p.nt.split("/"))) if p.nt else (0, 0)
-        return (ordem_versao(p.versao_leiaute), nt, p.producao_em or date.min, p.url)
+        return (ordem_versao(p.versao_leiaute), nt, p.producao_em or date.min, sufixo_publicacao(p.url), p.url)
+
+    @staticmethod
+    def _posicao(p: Pacote) -> tuple:
+        """Posição na cadeia: leiaute, depois data de produção (a NT só desempata)."""
+        chave = BaseEsquemas._chave(p)
+        return (chave[0], p.producao_em or date.min, chave[1])
+
+    async def cadeia(self) -> list[Pacote]:
+        """Um pacote por leiaute e data de produção, na ordem da norma.
+
+        Um pacote republicado (outra NT ou só correção) fica com a publicação mais recente; as
+        anteriores continuam na base e no site, mas não fazem parte da cadeia.
+        """
+        efetivos: dict[tuple, Pacote] = {}
+        for p in await self._pacotes(None):
+            grupo = (p.versao_leiaute, p.producao_em)
+            if grupo not in efetivos or self._chave(p) > self._chave(efetivos[grupo]):
+                efetivos[grupo] = p
+        return sorted(efetivos.values(), key=self._posicao)
 
     async def versoes(self) -> list[str]:
         rows = await self.pool.fetch("SELECT DISTINCT versao_leiaute FROM pacotes_xsd")

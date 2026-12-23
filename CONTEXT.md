@@ -58,6 +58,14 @@ _Avoid_: esquema, versão do XSD, schema
 Data a partir da qual o ambiente de produção do eSocial aceita um pacote.
 _Avoid_: data de vigência, data de publicação
 
+**Republicação**:
+O mesmo pacote (mesmo leiaute e data de produção) publicado de novo, com outra NT ou só com correções. A publicação mais recente substitui as anteriores, que continuam no site.
+_Avoid_: nova versão do pacote
+
+**Cadeia**:
+A sequência de pacotes da norma, um por leiaute e data de produção (a publicação mais recente), em ordem de leiaute e data. É o eixo da linha do tempo.
+_Avoid_: histórico de pacotes, lista de versões
+
 **Pacote programado**:
 Pacote já publicado cuja data de produção ainda não chegou.
 _Avoid_: próxima versão, pacote futuro
@@ -113,7 +121,7 @@ Diferença entre dois pacotes (e seus anexos): eventos, campos, regras e tabelas
 _Avoid_: diff de versão, alteração de leiaute
 
 **Linha do tempo**:
-O histórico de um campo ou evento ao longo de todos os pacotes: em que pacote apareceu, o que mudou e em que pacote saiu.
+O histórico de um campo ou evento ao longo da cadeia: em que pacote apareceu, o que mudou e em que pacote saiu.
 _Avoid_: histórico de versões, changelog
 
 **Campo movido**:

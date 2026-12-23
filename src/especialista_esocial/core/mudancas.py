@@ -82,12 +82,28 @@ class CampoMudado:
 
 
 @dataclass
-class EventoMudado:
-    evento: str
-    descricao: str
+class CampoMovido:
+    de: str  # caminho antes
+    para: str  # caminho depois
+    mudancas: list[tuple[str, str, str]] = field(default_factory=list)  # além do grupo
+
+
+@dataclass
+class ComparacaoCampos:
     adicionados: list[CampoInfo] = field(default_factory=list)
     removidos: list[CampoInfo] = field(default_factory=list)
+    movidos: list[CampoMovido] = field(default_factory=list)
     alterados: list[CampoMudado] = field(default_factory=list)
+
+    @property
+    def vazia(self) -> bool:
+        return not (self.adicionados or self.removidos or self.movidos or self.alterados)
+
+
+@dataclass
+class EventoMudado(ComparacaoCampos):
+    evento: str = ""
+    descricao: str = ""
 
 
 @dataclass
@@ -166,6 +182,41 @@ def diferencas(a: CampoInfo, b: CampoInfo) -> list[tuple[str, str, str]]:
     return saida
 
 
+def comparar_campos(antes: list[CampoInfo], depois: list[CampoInfo]) -> ComparacaoCampos:
+    """Campos de um evento em dois pacotes, comparados pelo caminho.
+
+    Um campo que some de um grupo e aparece em outro com o mesmo nome é um campo movido, não uma
+    saída mais uma entrada; o par só é feito quando o nome é único entre os que saíram e entre os
+    que entraram (senão não há como saber qual foi para onde).
+    """
+    ca = {c.caminho: c for c in antes}
+    cb = {c.caminho: c for c in depois}
+    r = ComparacaoCampos()
+    entraram = [c for k, c in cb.items() if k not in ca]
+    sairam = [c for k, c in ca.items() if k not in cb]
+    por_nome_e = {}
+    for c in entraram:
+        por_nome_e.setdefault((c.nome, c.natureza), []).append(c)
+    por_nome_s = {}
+    for c in sairam:
+        por_nome_s.setdefault((c.nome, c.natureza), []).append(c)
+    pares = {
+        chave: (s[0], por_nome_e[chave][0])
+        for chave, s in por_nome_s.items()
+        if len(s) == 1 and len(por_nome_e.get(chave, [])) == 1
+    }
+    movidos_de = {a.caminho for a, _ in pares.values()}
+    movidos_para = {b.caminho for _, b in pares.values()}
+    r.adicionados = [c for c in entraram if c.caminho not in movidos_para]
+    r.removidos = [c for c in sairam if c.caminho not in movidos_de]
+    r.movidos = [CampoMovido(a.caminho, b.caminho, diferencas(a, b)) for a, b in pares.values()]
+    r.movidos.sort(key=lambda m: [c.caminho for c in depois].index(m.para))
+    for k, c in cb.items():
+        if k in ca and (dif := diferencas(ca[k], c)):
+            r.alterados.append(CampoMudado(k, dif))
+    return r
+
+
 def _codigos(colunas: list[str], linhas: list[list[str]]) -> dict[str, str]:
     """Código → texto normalizado das linhas com esse código (há códigos repetidos por vigência)."""
     i = next((n for n, c in enumerate(colunas) if c.upper().startswith("CÓD")), 0)
@@ -229,22 +280,26 @@ class BaseMudancas:
         )
         return {r["evento"]: (r["estrutura_id"], r["descricao"]) for r in rows}
 
-    async def _anterior(self, para: Pacote) -> Pacote:
-        """Pacote anterior ao `para` cujos XSDs são diferentes (republicações idênticas são puladas)."""
-        chave = BaseEsquemas._chave
-        todos = sorted(await self.esquemas._pacotes(None), key=chave)
-        limite = para.producao_em or date.max
-        anteriores = [
-            p for p in todos if chave(p) < chave(para) and (p.producao_em or date.min) <= limite
-        ]
+    async def _anterior(self, para: Pacote, evento: str | None = None) -> Pacote:
+        """Pacote anterior ao `para` cujos XSDs são diferentes (do evento, se pedido).
+
+        Republicações idênticas são puladas; com `evento`, também os pacotes em que só outros
+        eventos mudaram.
+        """
+        posicao = BaseEsquemas._posicao
+        cadeia = await self.esquemas.cadeia()
+        anteriores = [p for p in cadeia if posicao(p) < posicao(para) and p.id != para.id]
         if not anteriores:
             raise NaoEncontrado(
                 f"Não há pacote anterior ao {para.versao_leiaute}"
                 f"{f' NT {para.nt}' if para.nt else ''} na base para comparar."
             )
-        assinatura = await self._estruturas(para.id)
+        def recorte(estruturas: dict) -> dict:
+            return {k: v for k, v in estruturas.items() if k == evento} if evento else estruturas
+
+        assinatura = recorte(await self._estruturas(para.id))
         for p in reversed(anteriores):
-            if await self._estruturas(p.id) != assinatura:
+            if recorte(await self._estruturas(p.id)) != assinatura:
                 return p
         return anteriores[-1]
 
@@ -258,11 +313,11 @@ class BaseMudancas:
     ) -> MudancasNorma:
         para = await self.esquemas.pacote(versao, data)
         padrao = de_versao is None and de_data is None
-        de = await self._anterior(para) if padrao else await self.esquemas.pacote(de_versao, de_data)
+        codigo = normalizar_evento(evento) if evento else None
+        de = await self._anterior(para, codigo) if padrao else await self.esquemas.pacote(de_versao, de_data)
         if de.id == para.id:
             raise NaoEncontrado("Os dois lados da comparação caem no mesmo pacote; mude a versão ou a data de um deles.")
         m = MudancasNorma(de=de, para=para, padrao=padrao)
-        codigo = normalizar_evento(evento) if evento else None
         await self._eventos(m, codigo)
         await self._regras(m, codigo)
         if codigo is None:
@@ -281,14 +336,10 @@ class BaseMudancas:
         for e in sorted(set(ea) & set(eb)):
             if ea[e][0] == eb[e][0]:
                 continue  # mesma árvore (estruturas deduplicadas por hash)
-            ca = {c.caminho: c for c in await self.esquemas._campos(ea[e][0], e)}
-            cb = {c.caminho: c for c in await self.esquemas._campos(eb[e][0], e)}
-            mudado = EventoMudado(e, eb[e][1])
-            mudado.adicionados = [c for k, c in cb.items() if k not in ca]
-            mudado.removidos = [c for k, c in ca.items() if k not in cb]
-            for k, c in cb.items():
-                if k in ca and (dif := diferencas(ca[k], c)):
-                    mudado.alterados.append(CampoMudado(k, dif))
+            r = comparar_campos(
+                await self.esquemas._campos(ea[e][0], e), await self.esquemas._campos(eb[e][0], e)
+            )
+            mudado = EventoMudado(r.adicionados, r.removidos, r.movidos, r.alterados, e, eb[e][1])
             if ea[e][1] != eb[e][1]:
                 mudado.alterados.insert(0, CampoMudado("(evento)", [("descrição", ea[e][1], eb[e][1])]))
             m.eventos_alterados.append(mudado)

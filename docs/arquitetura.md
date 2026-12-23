@@ -185,6 +185,17 @@ A seam entre escrita e leitura é o banco. O servidor MCP nunca escreve nem disp
 | Legado removido | `fly.toml`, `scripts/setup_db.py` (o compose aplica `db/schema.sql`), transporte SSE e o job de e2e com Postgres sem pgvector no CI. |
 | Correção no crawler | Link com âncora (`regras.html#REGRA_X`) não dá mais título à página: o índice dos leiautes linka cada regra e tabela, e a página ficava com o nome da primeira. |
 
+### 4.4 Linha do tempo de campos e eventos
+
+| Tema | Decisão |
+|---|---|
+| Pergunta | Quando um campo ou evento entrou, mudou, mudou de grupo e saiu, ao longo de toda a norma, sem o agente precisar saber quais versões comparar. Antes, `campo` respondia só sobre uma vigência e dava "não encontrado" para campo que já existiu (ex.: `nisMed`, retirado do S-2220 no S-1.0). |
+| Cadeia | Um pacote por leiaute e data de produção, em ordem de leiaute e data (`BaseEsquemas.cadeia()`). O gov.br republica um pacote com o mesmo nome de arquivo e sufixo novo (`x.zip`, `x-1.zip`, `x-1-1.zip`, `x-2.zip`), às vezes com outra NT no título; a cadeia fica com a publicação mais recente (maior NT, depois maior sufixo). Ordenar pela NT do título fazia campos oscilarem (entrou, saiu, entrou). Na base real: 70 pacotes efetivos dos 87 capturados. O mesmo sufixo passou a desempatar a escolha da vigência, que antes comparava a URL como texto e podia preferir a publicação mais antiga. |
+| Cálculo | Na leitura, sem tabela derivada: as estruturas já são deduplicadas por hash, então a linha do tempo de um evento compara só as estruturas distintas consecutivas (S-1200: 38 marcos em 70 pacotes, 0,3 s). Nada a manter em dia na ingestão. |
+| Campo movido | Campo que sai de um grupo e entra em outro com o mesmo nome e natureza é um movimento, não uma saída mais uma entrada, quando o nome é único entre os que saíram e entre os que entraram. Vale também para o diff de `mudancas` (S-2220, 2.4.2 → 2.5: 12 movidos que antes apareciam como 12 remoções e 12 adições). Campo renomeado continua sendo saída mais entrada. |
+| Evento ausente | Cada pacote traz todos os eventos da versão; evento ausente num pacote foi retirado daquele leiaute, e os campos dele saem junto. |
+| Tools | `campo(historico=True)` e `evento(codigo, historico=True)`, sem tool nova (cada tool custa contexto em todo turno). Sem `historico`, `campo` termina com uma linha de resumo da linha do tempo; campo que não existe na vigência pedida responde com a linha do tempo em vez de erro. Ocorrências com a mesma história em eventos diferentes são agrupadas. Com `evento`, o `de` padrão de `mudancas` passou a ser o último pacote em que aquele evento mudou. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.
