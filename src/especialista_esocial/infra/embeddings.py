@@ -1,187 +1,118 @@
-"""Serviço de embeddings via Ollama com cache LRU + PostgreSQL.
+"""Embeddings de texto. Seam com dois adapters: Ollama (produção) e determinístico (testes).
 
-Gera embeddings usando nomic-embed-text (768 dims) via HTTP API.
-Cache em dois níveis: memória (LRU) + PostgreSQL (persistente).
+Modelo padrão: nomic-embed-text, 768 dimensões (deve casar com VECTOR(768) em db/schema.sql).
+O nomic-embed-text foi treinado com prefixos de tarefa: documentos indexados levam
+"search_document: " e consultas levam "search_query: ".
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 import os
-from functools import lru_cache
-from typing import TYPE_CHECKING
+import re
+import unicodedata
+from typing import Protocol
 
 import httpx
 
-if TYPE_CHECKING:
-    from especialista_esocial.infra.postgres import PostgresAdapter
-
-OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-EMBEDDING_MODEL = "nomic-embed-text"
 EMBEDDING_DIM = 768
-CACHE_SIZE = 1000  # LRU em memória
+EMBEDDING_MODEL = "nomic-embed-text"
+PREFIXO_DOCUMENTO = "search_document: "
+PREFIXO_CONSULTA = "search_query: "
 
 
-class EmbeddingCache:
-    """Cache de embeddings em memória (LRU) + PostgreSQL."""
+class ErroEmbedding(Exception):
+    """O serviço de embeddings não respondeu ou respondeu algo inválido."""
 
-    def __init__(self, maxsize: int = CACHE_SIZE):
-        self._memory: dict[str, list[float]] = {}
-        self._order: list[str] = []  # LRU order
-        self._maxsize = maxsize
-        self._db: PostgresAdapter | None = None
 
-    def set_db(self, db: PostgresAdapter) -> None:
-        """Configura adapter PostgreSQL para cache persistente."""
-        self._db = db
+class Embedder(Protocol):
+    async def documentos(self, textos: list[str]) -> list[list[float]]:
+        """Embeddings para indexação, na mesma ordem. Levanta ErroEmbedding."""
+        ...
 
-    @staticmethod
-    def _hash(query: str) -> str:
-        """Hash da query normalizada."""
-        normalized = query.strip().lower()
-        return hashlib.sha256(normalized.encode()).hexdigest()[:32]
+    async def consulta(self, texto: str) -> list[float]:
+        """Embedding de uma consulta de busca. Levanta ErroEmbedding."""
+        ...
 
-    def get_memory(self, query: str) -> list[float] | None:
-        """Busca no cache em memória."""
-        key = self._hash(query)
-        if key in self._memory:
-            # Move para fim (mais recente)
-            self._order.remove(key)
-            self._order.append(key)
-            return self._memory[key]
-        return None
 
-    def set_memory(self, query: str, embedding: list[float]) -> None:
-        """Salva no cache em memória (LRU)."""
-        key = self._hash(query)
-        if key in self._memory:
-            self._order.remove(key)
-        elif len(self._memory) >= self._maxsize:
-            # Remove mais antigo
-            oldest = self._order.pop(0)
-            del self._memory[oldest]
-        self._memory[key] = embedding
-        self._order.append(key)
+class OllamaEmbedder:
+    def __init__(
+        self,
+        host: str | None = None,
+        modelo: str = EMBEDDING_MODEL,
+        timeout: float = 120.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.host = (host or os.environ.get("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
+        self.modelo = modelo
+        self._client = httpx.AsyncClient(timeout=timeout, transport=transport)
 
-    async def get_db(self, query: str) -> list[float] | None:
-        """Busca no cache PostgreSQL."""
-        if not self._db:
-            return None
-        key = self._hash(query)
+    async def _embed(self, entradas: list[str]) -> list[list[float]]:
         try:
-            row = await self._db.query_one(
-                "SELECT embedding FROM embedding_cache WHERE query_hash = $1",
-                (key,),
-            )
-            if row and row.get("embedding"):
-                # Carrega na memória também
-                emb = list(row["embedding"])
-                self.set_memory(query, emb)
-                return emb
-        except Exception:
-            pass  # Tabela pode não existir ainda
-        return None
-
-    async def save_to_db(self, query: str, embedding: list[float]) -> None:
-        """Salva no cache PostgreSQL."""
-        if not self._db:
-            return
-        key = self._hash(query)
-        emb_str = "[" + ",".join(str(x) for x in embedding) + "]"
-        try:
-            await self._db.execute(
-                """INSERT INTO embedding_cache (query_hash, embedding)
-                   VALUES ($1, $2::vector)
-                   ON CONFLICT (query_hash) DO NOTHING""",
-                (key, emb_str),
-            )
-        except Exception:
-            pass  # Ignora erros de cache
-
-    async def get(self, query: str) -> list[float] | None:
-        """Busca em ambos caches (memória → PG)."""
-        # Nível 1: memória
-        emb = self.get_memory(query)
-        if emb:
-            return emb
-        # Nível 2: PostgreSQL
-        return await self.get_db(query)
-
-    async def set(self, query: str, embedding: list[float]) -> None:
-        """Salva em ambos caches."""
-        self.set_memory(query, embedding)
-        await self.save_to_db(query, embedding)
-
-
-class EmbeddingService:
-    """Serviço de embeddings via Ollama com cache."""
-
-    def __init__(self, host: str = OLLAMA_HOST, model: str = EMBEDDING_MODEL):
-        self.host = host
-        self.model = model
-        self._client: httpx.AsyncClient | None = None
-        self._cache = EmbeddingCache()
-
-    def set_db(self, db: PostgresAdapter) -> None:
-        """Configura adapter PostgreSQL para cache persistente."""
-        self._cache._db = db
-
-    async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None:
-            self._client = httpx.AsyncClient(timeout=30.0)
-        return self._client
-
-    async def get_embedding(self, text: str, add_context: bool = True) -> list[float] | None:
-        """Gera embedding para texto via Ollama API com cache.
-        
-        Args:
-            text: Texto para gerar embedding.
-            add_context: Se True, adiciona prefixo "eSocial: " para melhor contextualização.
-        """
-        if not text or not text.strip():
-            return None
-
-        # Enriquecer query com contexto eSocial
-        query_text = f"eSocial: {text.strip()}" if add_context else text.strip()
-
-        # Verifica cache
-        cached = await self._cache.get(query_text)
-        if cached:
-            return cached
-
-        # Gera via Ollama
-        try:
-            client = await self._get_client()
-            resp = await client.post(
+            r = await self._client.post(
                 f"{self.host}/api/embed",
-                json={"model": self.model, "input": query_text[:2000]},
+                json={"model": self.modelo, "input": entradas, "truncate": True},
             )
-            resp.raise_for_status()
-            data = resp.json()
-            embeddings = data.get("embeddings", [])
-            if embeddings:
-                embedding = embeddings[0]
-                # Salva no cache
-                await self._cache.set(query_text, embedding)
-                return embedding
-            return None
-        except Exception:
-            return None
+        except httpx.HTTPError as e:
+            raise ErroEmbedding(f"Ollama inacessível em {self.host}: {type(e).__name__}") from e
+        if r.status_code != 200:
+            detalhe = r.text[:200]
+            raise ErroEmbedding(f"Ollama respondeu HTTP {r.status_code}: {detalhe}")
+        vetores = r.json().get("embeddings") or []
+        if len(vetores) != len(entradas) or any(len(v) != EMBEDDING_DIM for v in vetores):
+            raise ErroEmbedding(
+                f"resposta inesperada do modelo {self.modelo}: esperados {len(entradas)} vetores de {EMBEDDING_DIM} dimensões"
+            )
+        return vetores
+
+    async def documentos(self, textos: list[str]) -> list[list[float]]:
+        return await self._embed([PREFIXO_DOCUMENTO + t for t in textos]) if textos else []
+
+    async def consulta(self, texto: str) -> list[float]:
+        return (await self._embed([PREFIXO_CONSULTA + texto]))[0]
 
     async def close(self) -> None:
-        """Fecha cliente HTTP."""
-        if self._client:
-            await self._client.aclose()
-            self._client = None
+        await self._client.aclose()
 
 
-# Singleton global
-_embedding_service: EmbeddingService | None = None
+def _palavras(texto: str) -> list[str]:
+    sem_acento = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
+    return re.findall(r"[a-z0-9]{2,}", sem_acento)
 
 
-def get_embedding_service() -> EmbeddingService:
-    """Retorna instância singleton do serviço de embeddings."""
-    global _embedding_service
-    if _embedding_service is None:
-        _embedding_service = EmbeddingService()
-    return _embedding_service
+class FakeEmbedder:
+    """Determinístico e sem rede: saco de palavras (sem acento) espalhado por hash em 768 dimensões.
+
+    Textos com palavras em comum ficam próximos, o que basta para testar a busca vetorial.
+    `falhar=True` simula o Ollama fora do ar.
+    """
+
+    def __init__(self, falhar: bool = False) -> None:
+        self.falhar = falhar
+        self.chamadas = 0
+
+    def _vetor(self, texto: str) -> list[float]:
+        v = [0.0] * EMBEDDING_DIM
+        for p in _palavras(texto):
+            h = int.from_bytes(hashlib.md5(p.encode()).digest()[:4], "little")
+            v[h % EMBEDDING_DIM] += 1.0
+        norma = math.sqrt(sum(x * x for x in v)) or 1.0
+        return [x / norma for x in v]
+
+    async def documentos(self, textos: list[str]) -> list[list[float]]:
+        self.chamadas += 1
+        if self.falhar:
+            raise ErroEmbedding("falha simulada")
+        return [self._vetor(t) for t in textos]
+
+    async def consulta(self, texto: str) -> list[float]:
+        self.chamadas += 1
+        if self.falhar:
+            raise ErroEmbedding("falha simulada")
+        return self._vetor(texto)
+
+
+def vetor_sql(v: list[float]) -> str:
+    """Literal pgvector ('[x,y,...]') para passar como parâmetro com ::vector."""
+    return "[" + ",".join(f"{x:.7g}" for x in v) + "]"

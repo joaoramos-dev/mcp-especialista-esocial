@@ -1,250 +1,185 @@
-"""Tests for xsd tool.
+"""Extrator estruturado de XSD (F3), contra o pacote real S-1.3 da fixture."""
 
-Req 4.1: mode="get" → campos XSD do evento
-Req 4.2: mode="campo" → busca campo por nome
-Req 4.3: CampoXSD com campos obrigatórios
-Req 4.4: detail="compact" → tree view
-Req 4.5: detail="full" → JSON completo
-"""
+from __future__ import annotations
 
-import json
+import zipfile
+from datetime import date
+from pathlib import Path
 
 import pytest
 
-from especialista_esocial.models.xsd import CampoXSD
-from especialista_esocial.tools.xsd import (
-    _build_tree,
-    _format_busca_compact,
-    _format_busca_full,
-    _format_campos_compact,
-    _format_campos_full,
+from especialista_esocial.ingestao.xsd import (
+    ErroXsd,
+    extrair_evento,
+    extrair_tipos,
+    meta_pacote,
+    ordem_versao,
+    versao_do_namespace,
 )
 
+PACOTE = Path(__file__).parent / "fixtures" / "govbr" / "2025-11-24_esquemas_xsd_v_s_01_03_00.zip"
 
-@pytest.fixture
-def sample_campos() -> list[CampoXSD]:
-    """Campos XSD de exemplo para testes."""
-    return [
-        CampoXSD(
-            nome="evtRemun",
-            tipo="G",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="",
-            desc="Evento de remuneração",
-            validacao="",
-            valores=[],
-        ),
-        CampoXSD(
-            nome="ideEvento",
-            tipo="G",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="evtRemun",
-            desc="Identificação do evento",
-            validacao="",
-            valores=[],
-        ),
-        CampoXSD(
-            nome="indRetif",
-            tipo="E",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="ideEvento",
-            desc="Indicativo de retificação",
-            validacao="",
-            valores=[{"valor": "1", "desc": "Original"}, {"valor": "2", "desc": "Retificação"}],
-        ),
-        CampoXSD(
-            nome="perApur",
-            tipo="E",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="ideEvento",
-            desc="Período de apuração",
-            validacao="AAAA-MM",
-            valores=[],
-        ),
-        CampoXSD(
-            nome="ideEmpregador",
-            tipo="G",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="evtRemun",
-            desc="Empregador",
-            validacao="",
-            valores=[],
-        ),
-        CampoXSD(
-            nome="tpInsc",
-            tipo="E",
-            ocorrencia="1..1",
-            obrig="Sim",
-            parent="ideEmpregador",
-            desc="Tipo de inscrição",
-            validacao="",
-            valores=[{"valor": "1", "desc": "CNPJ"}],
-        ),
+
+@pytest.fixture(scope="module")
+def pacote():
+    return zipfile.ZipFile(PACOTE)
+
+
+def _evento(pacote, nome):
+    return extrair_evento(pacote.read(nome), pacote.read("tipos.xsd"), nome)
+
+
+def _campo(esquema, caminho):
+    return next(c for c in esquema.campos if c.caminho == caminho)
+
+
+def test_todos_os_eventos_do_pacote(pacote):
+    eventos = [n for n in pacote.namelist() if n.startswith("evt")]
+    esquemas = [_evento(pacote, n) for n in eventos]
+    assert len(esquemas) == 50
+    assert {e.versao for e in esquemas} == {"S-1.3"}
+    assert len({e.evento for e in esquemas}) == 50
+
+
+def test_s1200_identificacao(pacote):
+    e = _evento(pacote, "evtRemun.xsd")
+    assert e.evento == "S-1200"
+    assert e.descricao.startswith("Remuneração de Trabalhador vinculado ao Regime Geral")
+    assert e.namespace.endswith("/evtRemun/v_S_01_03_00")
+
+
+def test_grupo_de_tipo_nomeado_no_tipos_xsd_e_expandido(pacote):
+    e = _evento(pacote, "evtRemun.xsd")
+    ide = _campo(e, "evtRemun/ideEvento")
+    assert (ide.natureza, ide.tipo_xsd) == ("grupo", "T_ideEvento_folha")
+    indretif = _campo(e, "evtRemun/ideEvento/indRetif")
+    assert indretif.valores == [("1", "Original"), ("2", "Retificação")]
+    assert indretif.base == "byte"
+    assert _campo(e, "evtRemun/ideEvento/nrRecibo").min_ocorr == 0
+
+
+def test_cadeia_de_restricoes_e_validacao(pacote):
+    e = _evento(pacote, "evtRemun.xsd")
+    vr = _campo(e, "evtRemun/dmDev/infoPerApur/ideEstabLot/remunPerApur/itensRemun/vrRubr")
+    assert vr.base == "decimal"
+    assert vr.restricoes["decimais"] == "2" and vr.restricoes["digitos"] == "14"
+    assert vr.validacao == "Deve ser maior que 0 (zero)."
+
+
+def test_grupos_anonimos_regras_condicao_e_ocorrencias(pacote):
+    e = _evento(pacote, "evtRemun.xsd")
+    raiz = _campo(e, "evtRemun")
+    assert "REGRA_REMUN_IND_RETIFICACAO" in raiz.regras
+    dmdev = _campo(e, "evtRemun/dmDev")
+    assert (dmdev.max_ocorr, dmdev.chave) == ("999", "{ideDmDev}")
+    assert _campo(e, "evtRemun/dmDev/infoPerApur").condicao.startswith("O (se não existir")
+    assert _campo(e, "evtRemun/@Id").natureza == "atributo"
+    assert _campo(e, "Signature").tipo_xsd == "ds:Signature"
+    assert len(e.campos) > 100
+
+
+def test_escolha(pacote):
+    e = _evento(pacote, "evtInfoEmpregador.xsd")
+    escolhas = {c.nome for c in e.campos if c.escolha and c.nivel == 2}
+    assert escolhas == {"inclusao", "alteracao", "exclusao"}
+
+
+def test_tipos_simples(pacote):
+    tipos = {t.nome: t for t in extrair_tipos(pacote.read("tipos.xsd"))}
+    assert len(tipos) > 200
+    assert tipos["TS_indRetif"].valores == [("1", "Original"), ("2", "Retificação")]
+    assert tipos["TS_vrRubr"].restricoes["decimais"] == "2"
+
+
+XSD_2X = b"""<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+  targetNamespace="http://www.esocial.gov.br/schema/evt/evtTabCargo/v02_04_02">
+  <xs:element name="eSocial"><xs:complexType><xs:sequence>
+    <xs:element name="evtTabCargo">
+      <xs:annotation><xs:documentation>Evento Tabela de Cargos</xs:documentation></xs:annotation>
+      <xs:complexType><xs:sequence>
+        <xs:element name="codCargo" maxOccurs="unbounded">
+          <xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="30"/></xs:restriction></xs:simpleType>
+        </xs:element>
+      </xs:sequence></xs:complexType>
+    </xs:element>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>"""
+
+
+def test_leiaute_2x_sem_codigo_usa_nome_do_arquivo():
+    e = extrair_evento(XSD_2X, None, "Esquemas/evtTabCargo.xsd")
+    assert (e.evento, e.versao, e.descricao) == ("S-1030", "2.4.2", "Tabela de Cargos")
+    cod = _campo(e, "evtTabCargo/codCargo")
+    assert (cod.max_ocorr, cod.restricoes, cod.base) == ("N", {"tamanho_max": "30"}, "string")
+
+
+def test_evento_desconhecido_e_xsd_invalido():
+    with pytest.raises(ErroXsd, match="não identificado"):
+        extrair_evento(XSD_2X, None, "evtNovo.xsd")
+    with pytest.raises(ErroXsd):
+        extrair_evento(b"<nao-xml", None)
+    with pytest.raises(ErroXsd, match="eSocial"):
+        extrair_evento(b'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>', None)
+
+
+@pytest.mark.parametrize(
+    ("namespace", "versao"),
+    [
+        ("http://www.esocial.gov.br/schema/evt/evtRemun/v_S_01_03_00", "S-1.3"),
+        ("http://www.esocial.gov.br/schema/evt/evtRemun/v02_05_00", "2.5"),
+        ("http://www.esocial.gov.br/schema/evt/evtRemun/v02_04_02", "2.4.2"),
+        ("", None),
+    ],
+)
+def test_versao_do_namespace(namespace, versao):
+    assert versao_do_namespace(namespace) == versao
+
+
+def test_ordem_versao():
+    assert sorted(["S-1.3", "2.5", "S-1.0", "2.4.2", "S-1.2"], key=ordem_versao) == [
+        "2.4.2",
+        "2.5",
+        "S-1.0",
+        "S-1.2",
+        "S-1.3",
     ]
 
 
-@pytest.fixture
-def sample_busca_results() -> list[tuple[str, CampoXSD]]:
-    """Resultados de busca para testes."""
-    return [
+@pytest.mark.parametrize(
+    ("titulo", "url", "producao", "nt", "versao"),
+    [
         (
-            "S-1200",
-            CampoXSD(
-                nome="cpfTrab",
-                tipo="E",
-                ocorrencia="1..1",
-                obrig="Sim",
-                parent="ideTrabalhador",
-                desc="CPF do trabalhador",
-                validacao="11 dígitos",
-                valores=[],
-            ),
+            "Esquemas XSD eSocial - Leiautes v. S-1.3 (até NT 08/2026) - produção em 14/12/2026",
+            "x/2026-12-14_esquemas_xsd_v_s_01_03_00-2.zip",
+            date(2026, 12, 14),
+            (2026, 8),
+            "S-1.3",
         ),
         (
-            "S-2200",
-            CampoXSD(
-                nome="cpfTrab",
-                tipo="E",
-                ocorrencia="1..1",
-                obrig="Sim",
-                parent="trabalhador",
-                desc="CPF do trabalhador",
-                validacao="11 dígitos",
-                valores=[],
-            ),
+            "- Esquemas XSD eSocial - Leiautes v. S-1.3 (até NT 06/2026 rev. 09/04/2026)",
+            "x/2026-04-27_esquemas_xsd_v_s_01_03_00.zip",
+            date(2026, 4, 27),  # data de revisão não é data de produção
+            (2026, 6),
+            "S-1.3",
         ),
-    ]
-
-
-class TestBuildTree:
-    """Req 4.4: Tree view hierárquico."""
-
-    def test_empty_list(self) -> None:
-        result = _build_tree([])
-        assert "Nenhum campo" in result
-
-    def test_shows_root_campos(self, sample_campos: list[CampoXSD]) -> None:
-        result = _build_tree(sample_campos)
-        assert "evtRemun" in result
-
-    def test_shows_hierarchy(self, sample_campos: list[CampoXSD]) -> None:
-        result = _build_tree(sample_campos)
-        lines = result.split("\n")
-        # evtRemun deve estar no nível 0
-        assert any("evtRemun" in line and not line.startswith("  ") for line in lines)
-        # ideEvento deve estar indentado
-        assert any("ideEvento" in line and line.startswith("  ") for line in lines)
-
-    def test_shows_tipo_icons(self, sample_campos: list[CampoXSD]) -> None:
-        result = _build_tree(sample_campos)
-        assert "📁" in result  # Grupo
-        assert "📄" in result  # Elemento
-
-    def test_shows_obrigatorio(self, sample_campos: list[CampoXSD]) -> None:
-        result = _build_tree(sample_campos)
-        # Campos obrigatórios devem ter *
-        assert "*" in result
-
-    def test_shows_ocorrencia(self, sample_campos: list[CampoXSD]) -> None:
-        result = _build_tree(sample_campos)
-        assert "[1..1]" in result
-
-
-class TestFormatCamposCompact:
-    """Req 4.4: Campos em formato compacto."""
-
-    def test_shows_evento(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_compact("S-1200", sample_campos)
-        assert "[S-1200]" in result
-
-    def test_shows_count(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_compact("S-1200", sample_campos)
-        assert "6 campos" in result
-
-    def test_shows_legenda(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_compact("S-1200", sample_campos)
-        assert "Legenda:" in result
-        assert "Grupo" in result
-        assert "Elemento" in result
-
-    def test_hateoas_hints(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_compact("S-1200", sample_campos)
-        assert "xsd(mode='get', evento='S-1200', detail='full')" in result
-        assert "xsd(mode='campo', campo=" in result
-
-
-class TestFormatCamposFull:
-    """Req 4.5: Campos em JSON completo."""
-
-    def test_valid_json(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_full(sample_campos)
-        parsed = json.loads(result)
-        assert isinstance(parsed, list)
-        assert len(parsed) == 6
-
-    def test_json_fields(self, sample_campos: list[CampoXSD]) -> None:
-        result = _format_campos_full(sample_campos)
-        parsed = json.loads(result)
-        for item in parsed:
-            assert "nome" in item
-            assert "tipo" in item
-            assert "ocorrencia" in item
-            assert "obrig" in item
-            assert "parent" in item
-            assert "desc" in item
-
-
-class TestFormatBuscaCompact:
-    """Req 4.2: Busca campo em formato compacto."""
-
-    def test_empty_results(self) -> None:
-        result = _format_busca_compact([])
-        assert "Nenhum campo" in result
-
-    def test_shows_count(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_compact(sample_busca_results)
-        assert "2 campos" in result
-        assert "2 eventos" in result
-
-    def test_groups_by_evento(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_compact(sample_busca_results)
-        assert "[S-1200]" in result
-        assert "[S-2200]" in result
-
-    def test_shows_parent_info(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_compact(sample_busca_results)
-        assert "(em ideTrabalhador)" in result
-        assert "(em trabalhador)" in result
-
-    def test_hateoas_hint(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_compact(sample_busca_results)
-        assert "xsd(mode='get', evento=" in result
-
-
-class TestFormatBuscaFull:
-    """Req 4.5: Busca em JSON completo."""
-
-    def test_valid_json(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_full(sample_busca_results)
-        parsed = json.loads(result)
-        assert isinstance(parsed, list)
-        assert len(parsed) == 2
-
-    def test_includes_evento(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_full(sample_busca_results)
-        parsed = json.loads(result)
-        assert parsed[0]["evento"] == "S-1200"
-        assert parsed[1]["evento"] == "S-2200"
-
-    def test_includes_campo_fields(self, sample_busca_results: list[tuple[str, CampoXSD]]) -> None:
-        result = _format_busca_full(sample_busca_results)
-        parsed = json.loads(result)
-        for item in parsed:
-            assert "nome" in item
-            assert "tipo" in item
-            assert "parent" in item
+        (
+            "Esquemas XSD v. 2.5 (NT 16/2019) - 27/11/2019",
+            "x/a.zip",
+            date(2019, 11, 27),
+            (2019, 16),
+            "2.5",
+        ),
+        (
+            "Esquemas XSD versão 2.4.02",
+            "x/esquemas-xsd-v2-4-02-26-09-2018.zip",
+            date(2018, 9, 26),
+            None,
+            "2.4.2",
+        ),
+        ("", "x/esquemas_xsd_v02-05-00_nt17.zip", None, (0, 17), None),
+    ],
+)
+def test_meta_pacote(titulo, url, producao, nt, versao):
+    m = meta_pacote(titulo, url)
+    assert (m.producao_em, m.nt, m.versao) == (producao, nt, versao)

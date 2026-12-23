@@ -1,13 +1,17 @@
+# Desenvolvimento local: `docker compose up -d postgres ollama` (banco e embeddings).
+# Servidor completo (Q7): `docker compose --profile servidor up -d --build`, com MCP_TOKEN no .env:
+#   mcp       servidor MCP em HTTP (http://<host>:8000/mcp, Bearer MCP_TOKEN; /health sem token)
+#   ingestao  varredura + esquemas + leiautes + embeddings todo dia às INGESTAO_HORARIO
 services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: esocial-knowledge-db
     environment:
       POSTGRES_USER: esocial
-      POSTGRES_PASSWORD: esocial
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-esocial}
       POSTGRES_DB: esocial_knowledge
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -16,6 +20,59 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama
+    container_name: esocial-ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+  # baixa o modelo de embeddings uma vez (não faz nada se já estiver baixado)
+  ollama-modelo:
+    image: ollama/ollama
+    profiles: ["servidor"]
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull nomic-embed-text"]
+    restart: "no"
+
+  mcp:
+    build: .
+    profiles: ["servidor"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &ambiente
+      DATABASE_URL: postgresql://esocial:${POSTGRES_PASSWORD:-esocial}@postgres:5432/esocial_knowledge
+      OLLAMA_HOST: http://ollama:11434
+      MCP_TOKEN: ${MCP_TOKEN:-}  # obrigatório: sem ele o servidor HTTP não sobe
+    ports:
+      - "${MCP_PORTA:-8000}:8000"
+    restart: unless-stopped
+
+  ingestao:
+    build: .
+    profiles: ["servidor"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *ambiente
+      INGESTAO_FUSO: ${INGESTAO_FUSO:-America/Sao_Paulo}
+    command:
+      ["python", "-m", "especialista_esocial.ingestao", "--agendar", "${INGESTAO_HORARIO:-03:17}", "-v"]
+    volumes:
+      - originais:/data/originais
+    healthcheck:
+      disable: true
+    restart: unless-stopped
 
 volumes:
   pgdata:
+  ollama:
+  originais:

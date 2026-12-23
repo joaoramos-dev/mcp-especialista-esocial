@@ -1,159 +1,146 @@
-"""FastMCP server for eSocial Knowledge.
+"""Servidor MCP do especialista em eSocial (somente leitura).
 
-Entry point com STDIO transport. Lifespan inicializa adapter e repository.
-Req 17.1: default detail=compact
-Req 19.4: nunca logar DATABASE_URL
+A base é populada pela varredura (`python -m especialista_esocial.ingestao`).
+Nunca logar DATABASE_URL.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastmcp import FastMCP
+from fastmcp.server.auth import AccessToken, TokenVerifier
+from starlette.responses import JSONResponse
 
-from especialista_esocial.core.repository import EsocialRepository
-from especialista_esocial.core.watcher import EsocialWatcher
-from especialista_esocial.infra.embeddings import EmbeddingService, get_embedding_service
+from especialista_esocial.core.documentos import BaseDocumentos
+from especialista_esocial.core.esquemas import BaseEsquemas
+from especialista_esocial.core.leiaute import BaseLeiaute
+from especialista_esocial.core.mudancas import BaseMudancas
+from especialista_esocial.infra.embeddings import OllamaEmbedder
 from especialista_esocial.infra.postgres import PostgresAdapter
-from especialista_esocial.infra.schema_cache import SchemaCache
 from especialista_esocial.tools import (
-    register_busca,
-    register_contexto,
-    register_enums,
-    register_eventos,
-    register_how_to_use,
-    register_mos,
-    register_nts,
-    register_regras,
-    register_relacoes,
-    register_sumario,
-    register_tabelas,
-    register_tipos,
-    register_validar_xml,
-    register_versoes,
-    register_watcher_tools,
-    register_xsd,
+    register_documentacao,
+    register_esquemas,
+    register_leiaute,
+    register_mudancas,
 )
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from starlette.requests import Request
+
 logger = logging.getLogger(__name__)
 
-# Global repository - inicializado no lifespan
-repo: EsocialRepository | None = None
+VERSAO = "2.0.0"
 
-# Global schema cache - inicializado no startup
-schema_cache: SchemaCache | None = None
-
-# Global watcher - inicializado no startup
-watcher: EsocialWatcher | None = None
+base: BaseDocumentos | None = None
+esquemas: BaseEsquemas | None = None
+leiaute: BaseLeiaute | None = None
+mudancas: BaseMudancas | None = None
 
 
 @asynccontextmanager
 async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, Any]]:
-    """Lifespan: inicializa adapter, repository e watcher no startup."""
-    global repo, schema_cache, watcher
+    global base, esquemas, leiaute, mudancas
 
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         raise RuntimeError("DATABASE_URL não configurada")
 
-    # XSD_DIR configurável via env, default para subdir xsd
-    xsd_dir_str = os.environ.get("XSD_DIR", "")
-    xsd_dir = Path(xsd_dir_str) if xsd_dir_str else Path(__file__).parent / "xsd"
-
-    # Watcher config via env
-    watcher_enabled = os.environ.get("WATCHER_ENABLED", "false").lower() == "true"
-    watcher_interval = float(os.environ.get("WATCHER_INTERVAL_HOURS", "24"))
-
-    # Req 19.4: nunca logar DSN
     logger.info("Conectando ao PostgreSQL...")
-
     adapter = await PostgresAdapter.create(dsn)
-    repo = EsocialRepository(adapter)
-
-    # Configura cache de embeddings com adapter PG
-    emb_service = get_embedding_service()
-    emb_service.set_db(adapter)
-    logger.info("EmbeddingService com cache PG configurado")
-
-    # Inicializa SchemaCache (lazy-load dos schemas)
-    schema_cache = SchemaCache(xsd_dir)
-    logger.info("SchemaCache inicializado: %s", xsd_dir)
-
-    # Inicializa Watcher
-    watcher = EsocialWatcher(
-        adapter=adapter,
-        xsd_dir=xsd_dir,
-        schema_cache=schema_cache,
-    )
-    logger.info("Watcher inicializado")
-
-    # Inicia background sync se habilitado
-    if watcher_enabled:
-        watcher.start_background(watcher_interval)
-        logger.info("Watcher background ativo (intervalo: %.1fh)", watcher_interval)
-
-    logger.info("eSocial Knowledge MCP pronto")
+    embedder = OllamaEmbedder()  # OLLAMA_HOST; fora do ar, buscar() segue só textual
+    base = BaseDocumentos(adapter.pool, embedder)
+    esquemas = BaseEsquemas(adapter.pool)
+    leiaute = BaseLeiaute(adapter.pool, esquemas)
+    mudancas = BaseMudancas(adapter.pool, esquemas, leiaute)
+    logger.info("eSocial MCP pronto")
 
     try:
-        yield {"repo": repo, "schema_cache": schema_cache, "watcher": watcher}
+        yield {"base": base, "esquemas": esquemas, "leiaute": leiaute, "mudancas": mudancas}
     finally:
-        if watcher:
-            watcher.stop_background()
+        await embedder.close()
         await adapter.close()
         logger.info("Conexão encerrada")
 
 
 server = FastMCP(
     name="esocial-knowledge",
-    version="2.0.0",
-    instructions="Especialista em leiaute eSocial S-1.3. Chame how_to_use() primeiro.",
+    version=VERSAO,
+    instructions=(
+        "Especialista na documentação oficial do eSocial (gov.br): leiautes, MOS, notas técnicas, "
+        "notas orientativas, XSDs e manuais. Comece por buscar(); leia com documento(). "
+        "Para a estrutura do XML (campos, tipos, valores permitidos, dependências entre eventos) use "
+        "evento(), campo() e dominio(); regras de validação com regra(); tabelas de domínio (categorias, "
+        "naturezas de rubrica, motivos...) com tabela(); para conferir um XML, validar_xml(). "
+        "O que mudou no site ou entre versões da norma: mudancas(). "
+        "status_base() diz quando a base foi atualizada."
+    ),
     lifespan=lifespan,
 )
 
 
-def get_repo() -> EsocialRepository:
-    """Retorna repository global (após lifespan)."""
-    if repo is None:
-        raise RuntimeError("Repository não inicializado")
-    return repo
+def get_base() -> BaseDocumentos:
+    if base is None:
+        raise RuntimeError("Base de documentos não inicializada")
+    return base
 
 
-def get_cache() -> SchemaCache:
-    """Retorna schema cache global (após lifespan)."""
-    if schema_cache is None:
-        raise RuntimeError("SchemaCache não inicializado")
-    return schema_cache
+def get_esquemas() -> BaseEsquemas:
+    if esquemas is None:
+        raise RuntimeError("Base de esquemas não inicializada")
+    return esquemas
 
 
-def get_watcher() -> EsocialWatcher | None:
-    """Retorna watcher global (após lifespan)."""
-    return watcher
+def get_leiaute() -> BaseLeiaute:
+    if leiaute is None:
+        raise RuntimeError("Base do leiaute não inicializada")
+    return leiaute
 
 
-# Registrar tools
-register_how_to_use(server)
-register_sumario(server, get_repo)
-register_eventos(server, get_repo)
-register_xsd(server, get_repo)
-register_regras(server, get_repo)
-register_tabelas(server, get_repo)
-register_enums(server, get_repo)
-register_tipos(server, get_repo)
-register_mos(server, get_repo)
-register_relacoes(server, get_repo)
-register_nts(server, get_repo)
-register_versoes(server, get_repo)
-register_contexto(server, get_repo)
-register_busca(server, get_repo, get_embedding_service)
-register_validar_xml(server, get_cache)
-register_watcher_tools(server, get_watcher)
+def get_mudancas() -> BaseMudancas:
+    if mudancas is None:
+        raise RuntimeError("Base de mudanças não inicializada")
+    return mudancas
+
+
+register_documentacao(server, get_base)
+register_esquemas(server, get_esquemas, get_leiaute)
+register_leiaute(server, get_leiaute)
+register_mudancas(server, get_mudancas)
+
+
+class TokenFixo(TokenVerifier):
+    """Um token compartilhado (MCP_TOKEN) para o transporte HTTP, comparado em tempo constante."""
+
+    def __init__(self, token: str) -> None:
+        super().__init__()
+        self._token = token.encode()
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if hmac.compare_digest(token.encode(), self._token):
+            return AccessToken(token=token, client_id="esocial", scopes=[])
+        return None
+
+
+def exigir_token(token: str | None) -> None:
+    """Liga a autenticação Bearer no HTTP. Sem token, o servidor HTTP fica aberto (só para rede local)."""
+    server.auth = TokenFixo(token) if token else None
+
+
+@server.custom_route("/health", methods=["GET"])
+async def health(request: Request) -> JSONResponse:
+    """Para o orquestrador: 200 com o banco respondendo; 503 caso contrário. Sem autenticação."""
+    try:
+        await get_base().pool.fetchval("SELECT 1")
+    except Exception:
+        return JSONResponse({"status": "indisponivel"}, status_code=503)
+    return JSONResponse({"status": "ok", "versao": VERSAO})
 
 
 async def main() -> None:
