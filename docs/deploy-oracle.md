@@ -94,28 +94,19 @@ O `restart: unless-stopped` religa tudo se a VM reiniciar.
 
 ## 6. Primeira carga da base
 
-A VM sobe com a base vazia, e a ingestão agendada só roda às `INGESTAO_HORARIO` (padrão 03:17, fuso
-`America/Sao_Paulo`). Para não esperar, dispare a primeira carga:
+A VM sobe com a base vazia. Com a base vazia, o serviço `ingestao` começa a primeira carga assim que
+sobe, sem esperar o `INGESTAO_HORARIO`. Acompanhe:
 
 ```bash
-docker compose --profile servidor run -d --name primeira-carga ingestao python -m especialista_esocial.ingestao -v
-```
-
-```bash
-docker logs -f primeira-carga
+docker compose logs -f ingestao
 ```
 
 - A varredura leva cerca de 1 hora (1 requisição por segundo ao gov.br). Em seguida vêm os XSDs e os anexos
   do leiaute; a partir daí `evento`, `campo`, `regra`, `tabela` e `buscar` (por texto) já respondem.
 - Os embeddings levam mais tempo. Numa máquina de 4 núcleos x86 foram cerca de 10 horas para a base inteira.
   Saem do mais atual para o mais antigo (S-1.3 primeiro), e a busca por sentido melhora durante a geração.
-- Se a ingestão agendada cair no meio dessa carga, a trava no banco impede que as duas rodem juntas.
-
-Quando terminar, remova o container:
-
-```bash
-docker rm primeira-carga
-```
+- Se o container reiniciar no meio da carga, ela recomeça no próximo horário marcado; os arquivos já
+  baixados e os embeddings já gerados não são refeitos.
 
 ### Restaurar de um dump (em vez da primeira carga)
 
