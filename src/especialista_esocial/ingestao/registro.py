@@ -79,6 +79,22 @@ class Registro:
             titulo,
         )
 
+    async def reclassificar(self, classificar) -> int:
+        """Aplica a classificação atual a todas as fontes; devolve quantas mudaram de tipo.
+
+        O tipo só é gravado quando o conteúdo muda, então uma regra nova em
+        `escopo.classificar` não chegaria aos documentos que já estão na base.
+        """
+        rows = await self.pool.fetch("SELECT id, url, tipo_doc, titulo FROM fontes")
+        mudancas = [
+            (r["id"], tipo)
+            for r in rows
+            if (tipo := classificar(r["url"], r["titulo"] or "")) != r["tipo_doc"]
+        ]
+        if mudancas:
+            await self.pool.executemany("UPDATE fontes SET tipo_doc = $2 WHERE id = $1", mudancas)
+        return len(mudancas)
+
     async def marcar_filhos_vistos(self, origem_id: int) -> list[int]:
         """Itens de um ZIP inalterado continuam presentes (recursivo para ZIPs aninhados)."""
         rows = await self.pool.fetch(

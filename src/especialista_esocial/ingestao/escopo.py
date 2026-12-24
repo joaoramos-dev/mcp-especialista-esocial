@@ -106,6 +106,8 @@ def nome_arquivo(url: str) -> str:
 _CLASSES = (
     ("nota_tecnica", re.compile(r"nota[-_ ]?t[eé]cnica|/nt[-_]?\d", re.I)),
     ("nota_orientativa", re.compile(r"nota[-_ ]?orientativa", re.I)),
+    # antes do MOS: o título oficial é "Manual de Orientação do Desenvolvedor do eSocial"
+    ("manual_desenvolvedor", re.compile(r"desenvolvedor", re.I)),
     ("mos", re.compile(r"/mos[-_]|manual[-_ ]de[-_ ]orienta[cç][aã]o", re.I)),
     ("pacote_comunicacao", re.compile(r"pacote[-_ ]de[-_ ]comunica", re.I)),
     ("xsd", re.compile(r"esquemas?[-_]xsd|\.xsd$", re.I)),

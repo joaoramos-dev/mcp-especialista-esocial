@@ -46,6 +46,7 @@ class Relatorio:
     falhas: dict[str, str] = field(default_factory=dict)
     retirada_suspensa: str | None = None
     reprocessados: list[str] = field(default_factory=list)  # extração que tinha dado erro
+    reclassificados: int = 0  # fontes que mudaram de tipo por regra nova
 
     def contagens(self) -> dict[str, int]:
         return {
@@ -64,6 +65,7 @@ class Relatorio:
             "falhas": self.falhas,
             "retirada_suspensa": self.retirada_suspensa,
             "reprocessados": self.reprocessados,
+            "reclassificados": self.reclassificados,
         }
 
 
@@ -103,6 +105,7 @@ class _Varredura:
         try:
             sementes_ok = await self._percorrer(sementes)
             await self._retirar(sementes_ok)
+            r.reclassificados = await self.registro.reclassificar(escopo.classificar)
             r.status = "concluida"
         except Exception as e:
             logger.exception("Varredura abortada")

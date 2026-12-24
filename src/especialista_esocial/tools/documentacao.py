@@ -162,7 +162,7 @@ def register_documentacao(server: FastMCP, get_base: Callable[[], BaseDocumentos
         tipo_doc: Annotated[
             str | None,
             Field(
-                description="nota_tecnica, nota_orientativa, mos, manual, leiaute, xsd, faq, legislacao, pagina..."
+                description="nota_tecnica, nota_orientativa, mos, manual_desenvolvedor, manual, leiaute, xsd, faq, legislacao, pagina..."
             ),
         ] = None,
         evento: Annotated[str | None, Field(description="Só trechos que citam o evento, ex.: S-1200")] = None,
