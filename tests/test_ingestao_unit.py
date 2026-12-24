@@ -61,6 +61,17 @@ class TestClassificar:
             (f"{B}/manuais/nota-orientativa-s-1-3-03-2025.pdf", "", "nota_orientativa"),
             (f"{B}/manuais/mos-s-1-3.pdf", "", "mos"),
             (f"{B}/manuais/x.pdf", "Manual de Orientação do eSocial", "mos"),
+            (
+                f"{B}/manuais/manualorientacaodesenvolvedoresocialv1-16.pdf",
+                "Manual de Orientação do Desenvolvedor do eSocial v.1.16",
+                "manual_desenvolvedor",
+            ),
+            (
+                f"{B}/manuais/manual-orientacao-desenvolvedore-social-v1_1.zip!/Manual v1.1.pdf",
+                "",
+                "manual_desenvolvedor",
+            ),
+            (f"{B}/manuais/manual-do-usuario-esocial-web-mei.pdf", "", "manual"),
             (f"{B}/manuais/2025-11-24_esquemas_xsd_v_s_01_03_00.zip", "", "xsd"),
             (f"{B}/leiautes-esocial-versao-s-1-3-nt-08-2026", "", "leiaute"),
             (f"{B}/manuais/pacote.zip!/a/Servico.wsdl", "", "wsdl"),

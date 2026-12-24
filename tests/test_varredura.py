@@ -414,3 +414,21 @@ async def test_link_com_ancora_nao_vira_titulo(pool, originais):
     )
     await _varrer(pool, originais, site)
     assert await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", PDF) == "Nota Orientativa"
+
+
+async def test_regra_nova_de_classificacao_vale_para_o_que_ja_esta_na_base(pool, originais, monkeypatch):
+    """Arquivo inalterado não é gravado de novo, mas o tipo segue a regra atual."""
+    from especialista_esocial.ingestao import escopo
+
+    original = escopo.classificar
+    monkeypatch.setattr(escopo, "classificar", lambda url, titulo="": "antigo")
+    await _varrer(pool, originais, _site())
+    assert await pool.fetchval("SELECT COUNT(*) FROM fontes WHERE tipo_doc <> 'antigo'") == 0
+    monkeypatch.setattr(escopo, "classificar", original)
+
+    rel, _ = await _varrer(pool, originais, _site())
+    assert rel.novos == [] and rel.alterados == []
+    assert rel.reclassificados == await pool.fetchval("SELECT COUNT(*) FROM fontes")
+    assert await pool.fetchval("SELECT tipo_doc FROM fontes WHERE url = $1", PDF) == "nota_orientativa"
+    rel, _ = await _varrer(pool, originais, _site())
+    assert rel.reclassificados == 0
