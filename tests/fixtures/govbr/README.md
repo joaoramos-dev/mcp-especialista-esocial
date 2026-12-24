@@ -16,4 +16,6 @@ Retrato real de páginas e arquivos de `https://www.gov.br/esocial/`, capturado 
 | `entes-federados-responsaveis.csv` | `.../manuais/entes-federados-responsaveis.csv` | **Recortado**: primeiras 40 linhas |
 | `mos-manual-de-orientacao-esocial-v2.2.recorte.pdf` | `.../manuais/mos-manual-de-orientacao-esocial-v2.2` | **Recortado**: 2 primeiras páginas (original tem 151). URL sem extensão `.pdf` |
 | `leiautes-do-esocial-s-1-0.recorte.rar` | `.../manuais/leiautes-do-esocial-s-1-0.rar` | **Recortado**: RAR4 só com o Anexo II (Regras), blocos do original sem recompressão |
+| `aviso-de-ferias.doc` | `/esocial/pt-br/empregador-domestico/modelos-de-documentos/aviso-de-ferias.doc` | Word 97-2003 (OLE), inteiro |
+| `modelo-folha-de-ponto.doc` | `/esocial/pt-br/empregador-domestico/modelos-de-documentos/modelo-folha-de-ponto.doc` | RTF publicado com extensão `.doc`, inteiro |
 | `robots.txt` | `https://www.gov.br/robots.txt` | |
