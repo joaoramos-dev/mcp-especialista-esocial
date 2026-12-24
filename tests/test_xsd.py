@@ -183,3 +183,36 @@ def test_ordem_versao():
 def test_meta_pacote(titulo, url, producao, nt, versao):
     m = meta_pacote(titulo, url)
     assert (m.producao_em, m.nt, m.versao) == (producao, nt, versao)
+
+
+# --- data de produção dos pacotes antigos ---
+
+FIX = Path(__file__).parent / "fixtures" / "govbr"
+
+
+def test_data_dos_xsds_pelo_carimbo_dos_itens_do_zip():
+    from especialista_esocial.ingestao.esquemas import data_dos_xsds
+
+    pacote = (FIX / "pacote-de-eventos-esocial-v2_1.recorte.zip").read_bytes()
+    assert data_dos_xsds(pacote, "Esquemas 2.1") == date(2015, 6, 26)
+    assert data_dos_xsds(pacote, "outra pasta") is None
+    assert data_dos_xsds(b"Rar!\x1a\x07", "") is None
+
+
+@pytest.mark.parametrize(
+    ("meta", "publicado_em", "data_xsds", "esperado"),
+    [
+        # o gov.br republicou o 2.1 (XSDs de 26/06/2015) em 03/04/2017
+        (None, "Atualizado em 03/04/2017 14h58", date(2015, 6, 26), date(2015, 6, 26)),
+        # pacote publicado depois de montado: vale a página
+        (None, "Atualizado em 14/09/2017 15h05", date(2017, 9, 20), date(2017, 9, 14)),
+        # título ou nome do arquivo têm a data: XSDs antigos copiados de outro pacote não mudam nada
+        (date(2026, 12, 14), "Atualizado em 14/12/2026 10h00", date(2024, 11, 7), date(2026, 12, 14)),
+        (None, None, date(2015, 4, 29), date(2015, 4, 29)),
+        (None, None, None, None),
+    ],
+)
+def test_data_de_producao(meta, publicado_em, data_xsds, esperado):
+    from especialista_esocial.ingestao.esquemas import _producao
+
+    assert _producao(meta, publicado_em, None, data_xsds) == esperado

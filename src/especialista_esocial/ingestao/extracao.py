@@ -246,7 +246,7 @@ def _pdf(conteudo: bytes) -> Extraido:
 # --- ZIP --------------------------------------------------------------------
 
 
-def _nome_zip(info: zipfile.ZipInfo) -> str:
+def nome_zip(info: zipfile.ZipInfo) -> str:
     if info.flag_bits & 0x800:  # nome já em UTF-8
         return info.filename
     try:
@@ -268,7 +268,7 @@ def _zip(conteudo: bytes) -> Extraido:
         if len(itens) > MAX_ITENS_ZIP:
             raise ValueError(f"ZIP com {len(itens)} itens (limite {MAX_ITENS_ZIP})")
         for info in itens:
-            nome = _nome_zip(info)
+            nome = nome_zip(info)
             if info.file_size > MAX_BYTES_ITEM_ZIP or ".." in nome.split("/"):
                 continue
             filhos.append((nome, z.read(info)))

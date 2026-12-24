@@ -18,4 +18,5 @@ Retrato real de páginas e arquivos de `https://www.gov.br/esocial/`, capturado 
 | `leiautes-do-esocial-s-1-0.recorte.rar` | `.../manuais/leiautes-do-esocial-s-1-0.rar` | **Recortado**: RAR4 só com o Anexo II (Regras), blocos do original sem recompressão |
 | `aviso-de-ferias.doc` | `/esocial/pt-br/empregador-domestico/modelos-de-documentos/aviso-de-ferias.doc` | Word 97-2003 (OLE), inteiro |
 | `modelo-folha-de-ponto.doc` | `/esocial/pt-br/empregador-domestico/modelos-de-documentos/modelo-folha-de-ponto.doc` | RTF publicado com extensão `.doc`, inteiro |
+| `pacote-de-eventos-esocial-v2_1.recorte.zip` | `.../manuais/pacote-de-eventos-esocial-v2_1.zip` | **Recortado**: 2 dos 43 XSDs, com o carimbo de data original dos itens (26/06/2015) |
 | `robots.txt` | `https://www.gov.br/robots.txt` | |

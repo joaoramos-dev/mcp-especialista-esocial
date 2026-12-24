@@ -10,16 +10,19 @@ cada árvore distinta (`estruturas.md5`) é gravada uma vez.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import posixpath
 import re
+import zipfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
 import asyncpg
 
+from especialista_esocial.ingestao.extracao import nome_zip
 from especialista_esocial.ingestao.originais import PastaOriginais
 from especialista_esocial.ingestao.xsd import (
     ErroXsd,
@@ -42,7 +45,7 @@ class ResumoEsquemas:
 
 _PENDENTES_SQL = r"""
     SELECT o.id AS zip_id, o.url AS zip_url, COALESCE(o.titulo, '') AS titulo,
-           vz.id AS zip_versao, vz.publicado_em, o.primeira_captura,
+           vz.id AS zip_versao, vz.publicado_em, vz.caminho_original AS zip_original, o.primeira_captura,
            f.url AS item_url, vi.sha256, vi.caminho_original
     FROM fontes o
     JOIN documentos_versao vz ON vz.fonte_id = o.id AND vz.vigente
@@ -60,12 +63,46 @@ def _md5_arvore(e: EsquemaEvento) -> str:
     return hashlib.md5(json.dumps(dados, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def _producao(meta_data: date | None, publicado_em: str | None, primeira_captura) -> date | None:
+def data_dos_xsds(conteudo_zip: bytes, pasta: str) -> date | None:
+    """Data do XSD mais recente da pasta, pelo carimbo de cada item dentro do ZIP."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(conteudo_zip)) as z:
+            datas = [
+                date(*info.date_time[:3])
+                for info in z.infolist()
+                if nome_zip(info).lower().endswith(".xsd")
+                and posixpath.dirname(nome_zip(info)) == pasta
+            ]
+    except (zipfile.BadZipFile, ValueError):
+        return None
+    return max(datas, default=None)
+
+
+def _producao(
+    meta_data: date | None,
+    publicado_em: str | None,
+    primeira_captura,
+    data_xsds: date | None = None,
+) -> date | None:
+    """Data de produção do pacote, da evidência mais forte para a mais fraca.
+
+    1. Título do link ou nome do arquivo (`meta_pacote`).
+    2. "Atualizado em" da página do arquivo. Republicar atualiza essa data: em 03/04/2017 o
+       gov.br republicou juntos os pacotes 2.0, 2.1, 2.2 e 2.2.01, de 2015 a 2017. Por isso,
+       se o XSD mais recente do ZIP é anterior, vale a data dele: o pacote não pode ser mais
+       novo que o próprio conteúdo, mas pode ter sido publicado de novo depois.
+    3. Data dos XSDs; por último, a primeira captura.
+    """
     if meta_data:
         return meta_data
+    pagina = None
     if publicado_em and (m := re.search(r"(\d{2})/(\d{2})/(\d{4})", publicado_em)):
         d, mes, a = (int(x) for x in m.groups())
-        return date(a, mes, d)
+        pagina = date(a, mes, d)
+    if pagina and data_xsds and data_xsds < pagina:
+        return data_xsds
+    if pagina or data_xsds:
+        return pagina or data_xsds
     return primeira_captura.date() if primeira_captura else None
 
 
@@ -157,6 +194,13 @@ async def atualizar_esquemas(pool: asyncpg.Pool, originais: PastaOriginais) -> R
     return resumo
 
 
+def _data_do_zip(originais: PastaOriginais, z, pasta: str) -> date | None:
+    try:
+        return data_dos_xsds(originais.ler(z["zip_original"]), pasta)
+    except (OSError, TypeError):  # original indisponível: fica a data da página
+        return None
+
+
 async def _gravar_pacote(
     conn, originais, z, pasta: str, arquivos: list, resumo: ResumoEsquemas
 ) -> None:
@@ -202,7 +246,12 @@ async def _gravar_pacote(
         pasta,
         z["zip_versao"],
         versao,
-        _producao(meta.producao_em, z["publicado_em"], z["primeira_captura"]),
+        _producao(
+            meta.producao_em,
+            z["publicado_em"],
+            z["primeira_captura"],
+            _data_do_zip(originais, z, pasta),
+        ),
         meta.nt[0] if meta.nt else None,
         meta.nt[1] if meta.nt else None,
     )
