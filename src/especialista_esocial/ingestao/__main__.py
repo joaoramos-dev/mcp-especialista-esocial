@@ -15,6 +15,8 @@ continua textual e os embeddings saem na próxima execução.
 
 Agendada (`--agendar 03:00`): fica no ar e roda todas as etapas uma vez por dia nesse horário
 (fuso `--fuso`, padrão America/Sao_Paulo); uma execução que falha não derruba o agendamento.
+Se nenhuma varredura começou desde o último horário marcado (base nova, ou computador
+desligado nessa hora), roda assim que sobe, sem esperar o dia seguinte.
 """
 
 from __future__ import annotations
@@ -35,8 +37,10 @@ from especialista_esocial.ingestao.agenda import (
     FUSO_PADRAO,
     encerrar_interrompidas,
     ler_horario,
+    perdeu_execucao,
     proxima_execucao,
     trava,
+    ultima_varredura,
 )
 from especialista_esocial.ingestao.embeddings import gerar_embeddings
 from especialista_esocial.ingestao.escopo import SEMENTES
@@ -62,14 +66,20 @@ async def _main(args: argparse.Namespace) -> int:
         await pool.close()
 
 
+ESPERA_MAXIMA = 300  # segundos entre conferências do relógio
+
+
 async def _agendado(pool: asyncpg.Pool, args: argparse.Namespace) -> None:
     fuso = ZoneInfo(args.fuso)
-    if args.agora:
+    if args.agora or perdeu_execucao(await ultima_varredura(pool), datetime.now(UTC), args.agendar, fuso):
         await _protegida(pool, args)
     while True:
         alvo = proxima_execucao(datetime.now(UTC), args.agendar, fuso)
         print(f"Próxima ingestão: {alvo:%d/%m/%Y %H:%M} ({args.fuso})", flush=True)
-        await asyncio.sleep(max(0.0, (alvo - datetime.now(UTC)).total_seconds()))
+        # espera em parcelas, comparando com o relógio: depois de suspender o computador,
+        # um único sleep longo acordaria atrasado
+        while (falta := (alvo - datetime.now(UTC)).total_seconds()) > 0:
+            await asyncio.sleep(min(falta, ESPERA_MAXIMA))
         await _protegida(pool, args)
 
 

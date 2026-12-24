@@ -35,6 +35,28 @@ def proxima_execucao(agora: datetime, horario: time, fuso: ZoneInfo) -> datetime
     return alvo
 
 
+def perdeu_execucao(
+    ultima_inicio: datetime | None, agora: datetime, horario: time, fuso: ZoneInfo
+) -> bool:
+    """True se nenhuma ingestão começou desde o último horário marcado (ou nunca houve uma).
+
+    Num computador que desliga ou suspende, o horário marcado pode passar sem ninguém
+    acordado: a ingestão perdida roda assim que o processo volta, em vez de esperar o dia seguinte.
+    """
+    if ultima_inicio is None:
+        return True
+    local = agora.astimezone(fuso)
+    ultimo = datetime.combine(local.date(), horario, tzinfo=fuso)
+    if ultimo > local:
+        ultimo = datetime.combine(local.date() - timedelta(days=1), horario, tzinfo=fuso)
+    return ultima_inicio < ultimo
+
+
+async def ultima_varredura(pool: asyncpg.Pool) -> datetime | None:
+    """Início da varredura mais recente, terminada ou não."""
+    return await pool.fetchval("SELECT max(iniciada_em) FROM varreduras")
+
+
 @asynccontextmanager
 async def trava(pool: asyncpg.Pool) -> AsyncIterator[bool]:
     """Entrega True se conseguiu a trava (e a segura até sair do bloco); False se outra ingestão roda."""

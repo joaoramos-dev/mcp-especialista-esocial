@@ -234,8 +234,9 @@ Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, 
 | Tema | Decisão |
 |---|---|
 | Onde | VM ARM do Always Free da Oracle Cloud (4 núcleos, 24 GB, 200 GB, sem prazo), com o mesmo compose. A base (2,2 GB no Postgres e 1,3 GB de originais) não cabe nos planos gratuitos de Postgres gerenciado (~0,5 GB), e as VMs gratuitas da Google, AWS e Azure têm 1 GB de RAM (pouco para o Ollama) ou vencem em 12 meses. Passo a passo em `docs/deploy-oracle.md`. |
+| Sem VM | No próprio computador (Windows, `docs/rodar-no-windows.md`): o compose sobe banco, Ollama e ingestão, e o Claude Desktop abre o servidor por STDIO com `docker compose run --rm -T mcp`, sem porta nem token. Funciona só com o PC ligado e só para quem usa o PC. Por isso a ingestão agendada roda ao subir quando nenhuma varredura começou desde o último horário marcado (base nova ou PC desligado nessa hora), e espera em parcelas de 5 minutos conferindo o relógio, porque um sleep longo acorda atrasado depois de o PC suspender. |
 | HTTPS | Perfil `https` no compose: Caddy na frente do `mcp`, com certificado automático do Let's Encrypt. Sem domínio próprio, `<ip-com-hifens>.sslip.io`. A porta 8000 fica só no localhost da VM. |
-| Primeira carga | A VM refaz a base sozinha (varredura de ~1 h e embeddings de horas, do S-1.3 para trás). Mudança de servidor usa `pg_dump -Fc` e `pg_restore --clean --if-exists --no-owner`: testado com a base de 24/12/2026, dump de 1,1 GB e restauração em 4 minutos, mesmas contagens e tools respondendo. |
+| Primeira carga | Com a base vazia, o serviço `ingestao` começa a carga ao subir. A VM refaz a base sozinha (varredura de ~1 h e embeddings de horas, do S-1.3 para trás). Mudança de servidor usa `pg_dump -Fc` e `pg_restore --clean --if-exists --no-owner`: testado com a base de 24/12/2026, dump de 1,1 GB e restauração em 4 minutos, mesmas contagens e tools respondendo. |
 
 ## 5. Testes (Q16)
 

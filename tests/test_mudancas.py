@@ -26,6 +26,7 @@ from especialista_esocial.core.mudancas import BaseMudancas
 from especialista_esocial.ingestao.agenda import (
     encerrar_interrompidas,
     ler_horario,
+    perdeu_execucao,
     proxima_execucao,
     trava,
 )
@@ -54,6 +55,20 @@ def test_proxima_execucao_hoje_ou_amanha():
     # exatamente 03:00: a de hoje já foi, próxima é amanhã
     na_hora = datetime(2026, 12, 23, 6, 0, tzinfo=UTC)
     assert proxima_execucao(na_hora, horario, SP) == datetime(2026, 12, 24, 3, 0, tzinfo=SP)
+
+
+def test_ingestao_perdida_roda_ao_voltar():
+    horario = time(3, 0)
+    agora = datetime(2026, 12, 23, 14, 0, tzinfo=SP)  # 14:00, o das 03:00 de hoje já passou
+    assert perdeu_execucao(None, agora, horario, SP)  # base nova: roda já
+    # PC desligado de madrugada: a última foi ontem às 03:00
+    assert perdeu_execucao(datetime(2026, 12, 22, 3, 0, tzinfo=SP), agora, horario, SP)
+    # a de hoje rodou (ou começou e foi interrompida): espera a de amanhã
+    assert not perdeu_execucao(datetime(2026, 12, 23, 3, 0, tzinfo=SP), agora, horario, SP)
+    # 02:00, antes do horário de hoje: vale o de ontem
+    madrugada = datetime(2026, 12, 23, 2, 0, tzinfo=SP)
+    assert not perdeu_execucao(datetime(2026, 12, 22, 3, 5, tzinfo=SP), madrugada, horario, SP)
+    assert perdeu_execucao(datetime(2026, 12, 21, 3, 5, tzinfo=SP), madrugada, horario, SP)
 
 
 def test_ler_horario():

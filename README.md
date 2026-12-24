@@ -120,6 +120,7 @@ docker compose --profile servidor run --rm ingestao python -m especialista_esoci
 ```
 
 Para expor na internet, acrescente `--profile https` (Caddy na frente da porta 8000, com `DOMINIO` no `.env`). Passo a passo de um servidor gratuito, na Oracle Cloud: [docs/deploy-oracle.md](docs/deploy-oracle.md).
+Sem servidor, no próprio computador com Docker Desktop: [docs/rodar-no-windows.md](docs/rodar-no-windows.md).
 Configuração no cliente MCP, para clientes que aceitam servidor remoto com cabeçalho:
 
 ```json
