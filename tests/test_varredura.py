@@ -391,10 +391,10 @@ async def test_arquivo_que_ganhou_extrator_e_reprocessado(pool, originais, monke
 
 
 async def test_formato_sem_extrator_nao_e_reprocessado_todo_dia(pool, originais):
-    doc = f"{SUB}/aviso-de-ferias.doc"
+    doc = f"{SUB}/aviso-de-ferias.odt"
     site = _site()
     site[SUB] = (HTML, _pagina("Manuais", f'<a href="{doc}">Aviso de férias</a>'))
-    site[doc] = ("application/msword", b"\xd0\xcf\x11\xe0 modelo")
+    site[doc] = ("application/vnd.oasis.opendocument.text", b"PK\x03\x04 modelo")
     await _varrer(pool, originais, site)
     rel, _ = await _varrer(pool, originais, site)
     assert rel.reprocessados == [] and rel.novos == []

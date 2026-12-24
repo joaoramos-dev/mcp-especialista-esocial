@@ -224,7 +224,8 @@ Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, 
 |---|---|
 | Formato do arquivo | Extensão da URL só quando é de um formato com extrator; senão o `Content-Type`; senão a assinatura dos primeiros bytes (`%PDF-`, `PK`, `Rar!`). O MOS v2.2 e o Manual do Desenvolvedor v1.0, os documentos mais antigos do site, são PDFs servidos em URLs que terminam em "v2.2" e "versao1.0" e ficavam `nao_suportado` por causa do ".2" e do ".0". |
 | RAR | Os leiautes S-1.0, 2.4.01 e 2.4.02 beta só existem em RAR (RAR4). Lidos pela libarchive (`libarchive-c`; na imagem, o pacote `libarchive13t64`), com os mesmos limites do ZIP; cada item vira um documento ligado ao RAR, como no ZIP. Sem `unrar`, que não é software livre. |
-| Reprocessamento | Mesmo conteúdo cuja extração deu `erro`, ou ficou `nao_suportado` num formato que hoje tem extrator, é extraído de novo na próxima varredura (lido da pasta de originais, sem baixar). Formato que continua sem extrator (`.doc`) não é reprocessado todo dia. |
+| Word 97-2003 e RTF | Os 12 modelos de documento do empregador doméstico são `.doc`: 11 em Word 97-2003 (OLE) e 1 RTF com extensão `.doc`. O Word é lido pela tabela de trechos do formato [MS-DOC] (`olefile` para abrir o OLE; texto de 8 bits em cp1252 ou UTF-16 por trecho); dos campos fica só o resultado, e célula de tabela vira " \| ". O RTF passa pelo `striprtf`. As duas bibliotecas são Python puro, sem LibreOffice nem antiword na imagem. A assinatura só decide quando a extensão não é de documento: `.docx` e `.odt` são ZIP por dentro e continuam `nao_suportado` em vez de abertos como ZIP. |
+| Reprocessamento | Mesmo conteúdo cuja extração deu `erro`, ou ficou `nao_suportado` num formato que hoje tem extrator, é extraído de novo na próxima varredura (lido da pasta de originais, sem baixar). Formato que continua sem extrator (`.docx`, `.odt`) não é reprocessado todo dia. |
 
 ### 4.7 Servidor gratuito
 

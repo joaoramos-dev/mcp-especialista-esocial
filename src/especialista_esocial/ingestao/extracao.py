@@ -17,7 +17,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from lxml import etree
 
-from especialista_esocial.ingestao.escopo import extensao
+from especialista_esocial.ingestao.escopo import EXTENSOES_DOCUMENTO, extensao
 
 # Limites de segurança para ZIPs (bomba de descompressão)
 MAX_ITENS_ZIP = 2000
@@ -67,18 +67,24 @@ _POR_CONTENT_TYPE = {
 }
 
 # Assinatura no início do arquivo, para quando URL e Content-Type não dizem o formato
-_ASSINATURAS = ((b"%PDF-", "pdf"), (b"PK\x03\x04", "zip"), (b"Rar!\x1a\x07", "rar"))
+_ASSINATURAS = (
+    (b"%PDF-", "pdf"),
+    (b"PK\x03\x04", "zip"),
+    (b"Rar!\x1a\x07", "rar"),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "doc"),
+    (b"{\\rtf", "rtf"),
+)
 
 
 def _tipo(url: str, content_type: str, conteudo: bytes = b"") -> str:
     """Formato do conteúdo: extensão da URL, senão Content-Type, senão a assinatura dos bytes.
 
-    A extensão só vale se for de um formato conhecido: "mos-...-v2.2" e "...-versao1.0"
-    são PDFs no gov.br, e o ".2" ou ".0" do fim não diz nada.
+    A extensão só vale se for de documento: "mos-...-v2.2" e "...-versao1.0" são PDFs no
+    gov.br, e o ".2" ou ".0" do fim não diz nada.
     """
     ext = extensao(url.split("!/", 1)[-1])
-    if ext in _EXTRATORES:
-        return ext
+    if ext in _EXTRATORES or ext in EXTENSOES_DOCUMENTO:
+        return ext  # .docx e .odt são ZIP por dentro: não viram "zip" pela assinatura
     ct = content_type.split(";", 1)[0].strip().lower()
     if tipo := _POR_CONTENT_TYPE.get(ct, "html" if ct.startswith("text/html") else ""):
         return tipo
@@ -328,6 +334,110 @@ def _xml(conteudo: bytes) -> Extraido:
     )
 
 
+# --- Word 97-2003 (.doc) e RTF ----------------------------------------------
+
+_OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+# Marcas de controle do texto do Word: parágrafo, quebra de linha, célula/linha de tabela,
+# página, coluna; objetos (\x01 imagem, \x08 desenho) somem
+_CONTROLES_WORD = str.maketrans(
+    {
+        "\r": "\n",
+        "\x0b": "\n",
+        "\x07": " | ",
+        "\x0c": "\n",
+        "\x0e": "\n",
+        "\x01": "",
+        "\x08": "",
+        "\x1e": "-",
+        "\x1f": "",
+        "\xa0": " ",
+    }
+)
+
+
+def _campos_word(texto: str) -> str:
+    """Campo do Word: \\x13 código \\x14 resultado \\x15. Fica só o resultado (campos aninhados)."""
+    saida: list[str] = []
+    pilha: list[bool] = []  # por campo aberto: já passou do separador (está no resultado)?
+    for c in texto:
+        if c == "\x13":
+            pilha.append(False)
+        elif c == "\x14" and pilha:
+            pilha[-1] = True
+        elif c == "\x15" and pilha:
+            pilha.pop()
+        elif all(pilha):
+            saida.append(c)
+    return "".join(saida)
+
+
+def _texto_word(ole) -> str:
+    """Texto do documento principal pela tabela de trechos (CLX) do formato Word 97 [MS-DOC]."""
+    import struct
+
+    fib = ole.openstream("WordDocument").read()
+    if struct.unpack_from("<H", fib, 0)[0] != 0xA5EC:
+        raise ValueError("WordDocument sem FIB do Word 97")
+    flags = struct.unpack_from("<H", fib, 0x0A)[0]
+    if flags & 0x0100:
+        raise ValueError("documento do Word criptografado")
+    tabela = ole.openstream("1Table" if flags & 0x0200 else "0Table").read()
+    ccp_texto = struct.unpack_from("<i", fib, 0x4C)[0]
+    fc_clx, lcb_clx = struct.unpack_from("<II", fib, 0x01A2)
+    clx = tabela[fc_clx : fc_clx + lcb_clx]
+
+    pos = 0
+    while pos < len(clx) and clx[pos] == 0x01:  # Prc (formatação), pulado
+        pos += 3 + struct.unpack_from("<H", clx, pos + 1)[0]
+    if pos >= len(clx) or clx[pos] != 0x02:
+        raise ValueError("CLX sem tabela de trechos")
+    lcb = struct.unpack_from("<I", clx, pos + 1)[0]
+    plc = clx[pos + 5 : pos + 5 + lcb]
+    n = (lcb - 4) // 12
+    cps = struct.unpack_from(f"<{n + 1}i", plc, 0)
+
+    partes = []
+    for i in range(n):
+        inicio, fim = cps[i], min(cps[i + 1], ccp_texto)
+        if inicio >= fim:
+            break
+        fc = struct.unpack_from("<I", plc, 4 * (n + 1) + 8 * i + 2)[0]
+        if fc & 0x40000000:  # 8 bits (cp1252), deslocamento em bytes = fc / 2
+            byte = (fc & 0x3FFFFFFF) // 2
+            partes.append(fib[byte : byte + fim - inicio].decode("cp1252", "replace"))
+        else:  # UTF-16
+            partes.append(fib[fc : fc + 2 * (fim - inicio)].decode("utf-16-le", "replace"))
+    return _campos_word("".join(partes)).translate(_CONTROLES_WORD)
+
+
+def _doc(conteudo: bytes) -> Extraido:
+    """Word 97-2003. No gov.br há também RTF publicado com extensão .doc."""
+    if conteudo.lstrip().startswith(b"{\\rtf"):
+        return _rtf(conteudo)
+    if not conteudo.startswith(_OLE):
+        raise ValueError("arquivo .doc que não é Word 97-2003 nem RTF")
+    import olefile
+
+    with olefile.OleFileIO(io.BytesIO(conteudo)) as ole:
+        titulo = ""
+        if ole.exists("\x05SummaryInformation"):
+            bruto = ole.get_metadata().title or b""
+            titulo = (
+                bruto.decode("cp1252", "replace").strip()
+                if isinstance(bruto, bytes)
+                else str(bruto)
+            )
+        texto = _limpar(_texto_word(ole))
+    return Extraido(status="ok", titulo=titulo, secoes=[Secao("", texto)] if texto else [])
+
+
+def _rtf(conteudo: bytes) -> Extraido:
+    from striprtf.striprtf import rtf_to_text
+
+    texto = _limpar(rtf_to_text(_decodificar(conteudo), errors="ignore"))
+    return Extraido(status="ok", secoes=[Secao("", texto)] if texto else [])
+
+
 # --- Planilhas e texto ------------------------------------------------------
 
 
@@ -374,6 +484,8 @@ _EXTRATORES = {
     "pdf": _pdf,
     "zip": _zip,
     "rar": _rar,
+    "doc": _doc,
+    "rtf": _rtf,
     "xsd": _xml,
     "wsdl": _xml,
     "xml": _xml,

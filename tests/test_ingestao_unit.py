@@ -139,8 +139,34 @@ class TestExtrair:
         assert r.filhos[0][1].startswith(b"%PDF-")
 
     def test_formato_sem_extrator_continua_nao_suportado(self):
-        r = extrair(f"{B}/modelos/aviso-de-ferias.doc", "application/msword", b"\xd0\xcf\x11\xe0")
+        """.odt é ZIP por dentro: a extensão de documento conhecida vale mais que a assinatura."""
+        r = extrair(f"{B}/modelos/aviso.odt", "application/vnd.oasis.opendocument.text", b"PK\x03\x04 odt")
         assert r.status == "nao_suportado"
+
+    def test_doc_do_word_97(self):
+        r = extrair(
+            f"{B}/empregador-domestico/modelos-de-documentos/aviso-de-ferias.doc",
+            "application/msword",
+            (FIX / "aviso-de-ferias.doc").read_bytes(),
+        )
+        assert r.status == "ok"
+        assert r.titulo == "AVISO DE FÉRIAS"
+        texto = r.secoes[0].texto
+        assert texto.startswith("AVISO DE FÉRIAS")
+        assert "Período Aquisitivo" in texto
+        assert not any(c in texto for c in "\r\x07\x13\x14\x15")
+
+    def test_rtf_publicado_como_doc(self):
+        r = extrair(
+            f"{B}/empregador-domestico/modelos-de-documentos/modelo-folha-de-ponto.doc",
+            "application/msword",
+            (FIX / "modelo-folha-de-ponto.doc").read_bytes(),
+        )
+        assert r.status == "ok"
+        texto = r.secoes[0].texto
+        assert texto.startswith("Folha de Ponto")
+        assert "Início do Intervalo" in texto
+        assert "\\" not in texto and "{" not in texto
 
     def test_xsd_lista_elementos_e_documentacao(self):
         xsd = b"""<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
