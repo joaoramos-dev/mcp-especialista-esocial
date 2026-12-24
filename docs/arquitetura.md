@@ -226,6 +226,14 @@ Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, 
 | RAR | Os leiautes S-1.0, 2.4.01 e 2.4.02 beta só existem em RAR (RAR4). Lidos pela libarchive (`libarchive-c`; na imagem, o pacote `libarchive13t64`), com os mesmos limites do ZIP; cada item vira um documento ligado ao RAR, como no ZIP. Sem `unrar`, que não é software livre. |
 | Reprocessamento | Mesmo conteúdo cuja extração deu `erro`, ou ficou `nao_suportado` num formato que hoje tem extrator, é extraído de novo na próxima varredura (lido da pasta de originais, sem baixar). Formato que continua sem extrator (`.doc`) não é reprocessado todo dia. |
 
+### 4.7 Servidor gratuito
+
+| Tema | Decisão |
+|---|---|
+| Onde | VM ARM do Always Free da Oracle Cloud (4 núcleos, 24 GB, 200 GB, sem prazo), com o mesmo compose. A base (2,2 GB no Postgres e 1,3 GB de originais) não cabe nos planos gratuitos de Postgres gerenciado (~0,5 GB), e as VMs gratuitas da Google, AWS e Azure têm 1 GB de RAM (pouco para o Ollama) ou vencem em 12 meses. Passo a passo em `docs/deploy-oracle.md`. |
+| HTTPS | Perfil `https` no compose: Caddy na frente do `mcp`, com certificado automático do Let's Encrypt. Sem domínio próprio, `<ip-com-hifens>.sslip.io`. A porta 8000 fica só no localhost da VM. |
+| Primeira carga | A VM refaz a base sozinha (varredura de ~1 h e embeddings de horas, do S-1.3 para trás). Mudança de servidor usa `pg_dump -Fc` e `pg_restore --clean --if-exists --no-owner`: testado com a base de 24/12/2026, dump de 1,1 GB e restauração em 4 minutos, mesmas contagens e tools respondendo. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.
