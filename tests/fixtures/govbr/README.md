@@ -14,4 +14,6 @@ Retrato real de páginas e arquivos de `https://www.gov.br/esocial/`, capturado 
 | `leiaute-s-1-3-nt-08-2026.regras.trecho.html` | `.../leiautes-esocial-versao-s-1-3-nt-08-2026/regras.html` | **Recortado**: 3 regras e seus modais de eventos |
 | `leiaute-s-1-3-nt-08-2026.tabelas.trecho.html` | `.../leiautes-esocial-versao-s-1-3-nt-08-2026/tabelas.html` | **Recortado**: Tabela 01 (12 linhas, com rowspan) e Tabela 05 |
 | `entes-federados-responsaveis.csv` | `.../manuais/entes-federados-responsaveis.csv` | **Recortado**: primeiras 40 linhas |
+| `mos-manual-de-orientacao-esocial-v2.2.recorte.pdf` | `.../manuais/mos-manual-de-orientacao-esocial-v2.2` | **Recortado**: 2 primeiras páginas (original tem 151). URL sem extensão `.pdf` |
+| `leiautes-do-esocial-s-1-0.recorte.rar` | `.../manuais/leiautes-do-esocial-s-1-0.rar` | **Recortado**: RAR4 só com o Anexo II (Regras), blocos do original sem recompressão |
 | `robots.txt` | `https://www.gov.br/robots.txt` | |

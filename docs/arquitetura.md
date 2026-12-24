@@ -218,6 +218,14 @@ Medido na base real com um conjunto fixo de 15 chamadas (`buscar`, `documento`, 
 
 | Ordem dos embeddings | Em CPU (4 núcleos, sem GPU), o nomic-embed-text faz cerca de 4,6 textos/s com lote de 64 (3,6/s com 32); os 132 mil textos pendentes da base real levam umas 8 horas. A geração vai do mais atual para o mais antigo: documentos S-1.3, depois S-1.0 a S-1.2, os sem versão e por fim os 2.x (versão pelo nome do arquivo ou pelo título). Escolher a ordem custa 1,4 s por lote na base real (~10% do tempo). Quem consulta no meio da rodada já acha por sentido a norma atual. |
 
+### 4.6 Cobertura dos arquivos antigos
+
+| Tema | Decisão |
+|---|---|
+| Formato do arquivo | Extensão da URL só quando é de um formato com extrator; senão o `Content-Type`; senão a assinatura dos primeiros bytes (`%PDF-`, `PK`, `Rar!`). O MOS v2.2 e o Manual do Desenvolvedor v1.0, os documentos mais antigos do site, são PDFs servidos em URLs que terminam em "v2.2" e "versao1.0" e ficavam `nao_suportado` por causa do ".2" e do ".0". |
+| RAR | Os leiautes S-1.0, 2.4.01 e 2.4.02 beta só existem em RAR (RAR4). Lidos pela libarchive (`libarchive-c`; na imagem, o pacote `libarchive13t64`), com os mesmos limites do ZIP; cada item vira um documento ligado ao RAR, como no ZIP. Sem `unrar`, que não é software livre. |
+| Reprocessamento | Mesmo conteúdo cuja extração deu `erro`, ou ficou `nao_suportado` num formato que hoje tem extrator, é extraído de novo na próxima varredura (lido da pasta de originais, sem baixar). Formato que continua sem extrator (`.doc`) não é reprocessado todo dia. |
+
 ## 5. Testes (Q16)
 
 - Testes automáticos usam **fixtures gravadas**: um retrato de páginas e arquivos reais do gov.br, servido localmente. Cobrem a descoberta de links, a detecção de mudança (novo/alterado/retirado), a extração e a ingestão.

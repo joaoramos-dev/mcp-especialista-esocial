@@ -19,7 +19,7 @@ SEMENTES = (
 
 # Extensões tratadas como arquivo de documento (baixado e versionado por bytes)
 EXTENSOES_DOCUMENTO = frozenset(
-    {"pdf", "zip", "xsd", "wsdl", "xml", "xlsx", "xls", "csv", "txt", "doc", "docx", "odt", "ods"}
+    {"pdf", "zip", "rar", "xsd", "wsdl", "xml", "xlsx", "xls", "csv", "txt", "doc", "docx", "odt", "ods"}
 )
 
 # Extensões que nunca são documento

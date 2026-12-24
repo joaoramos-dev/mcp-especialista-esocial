@@ -25,6 +25,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.13
       - run: uv sync --dev
+      - name: libarchive (leitura dos RAR antigos do gov.br)
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libarchive-dev
       - name: Testes (unitários, banco e e2e STDIO/HTTP)
         run: uv run pytest tests/ -q
 

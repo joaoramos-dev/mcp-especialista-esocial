@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import asyncpg
 
 from especialista_esocial.ingestao import escopo
-from especialista_esocial.ingestao.extracao import Extraido, extrair
+from especialista_esocial.ingestao.extracao import Extraido, extrair, suportado
 from especialista_esocial.ingestao.fetcher import BloqueadoPorRobots, ErroBusca, Fetcher
 from especialista_esocial.ingestao.originais import PastaOriginais
 from especialista_esocial.ingestao.registro import NovaVersao, Registro
@@ -65,6 +65,13 @@ class Relatorio:
             "retirada_suspensa": self.retirada_suspensa,
             "reprocessados": self.reprocessados,
         }
+
+
+def _reprocessar(status_extracao: str, url: str, content_type: str, conteudo: bytes) -> bool:
+    """Mesmo conteúdo, mas a extração anterior falhou ou não tinha extrator que hoje existe."""
+    if status_extracao == "erro":
+        return True
+    return status_extracao == "nao_suportado" and suportado(url, content_type, conteudo)
 
 
 def _eh_html(url: str, content_type: str) -> bool:
@@ -199,7 +206,9 @@ class _Varredura:
 
         existente = await self.registro.fonte(url)
         mesmo_conteudo = existente is not None and existente["sha256"] == sha
-        if mesmo_conteudo and existente["status_extracao"] != "erro":
+        if mesmo_conteudo and not _reprocessar(
+            existente["status_extracao"], url, content_type, conteudo
+        ):
             self.vistos.add(existente["id"])
             await self.registro.marcar_vista(existente["id"], self.titulos_links.get(url))
             if existente["status"] == "retirado":
@@ -232,7 +241,7 @@ class _Varredura:
         )
         self.vistos.add(fonte_id)
         if mesmo_conteudo:
-            # mesmo arquivo cuja extração tinha falhado: reprocessado com o extrator atual
+            # mesmo arquivo cuja extração tinha falhado ou não tinha extrator: reprocessado
             self.relatorio.reprocessados.append(url)
         else:
             (self.relatorio.alterados if existente else self.relatorio.novos).append(url)

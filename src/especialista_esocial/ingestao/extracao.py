@@ -52,26 +52,50 @@ def _limpar(texto: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
 
 
-def _tipo(url: str, content_type: str) -> str:
+_POR_CONTENT_TYPE = {
+    "text/html": "html",
+    "application/xhtml+xml": "html",
+    "application/pdf": "pdf",
+    "application/zip": "zip",
+    "application/x-rar": "rar",
+    "application/x-rar-compressed": "rar",
+    "application/vnd.rar": "rar",
+    "text/csv": "csv",
+    "text/plain": "txt",
+    "application/xml": "xml",
+    "text/xml": "xml",
+}
+
+# Assinatura no início do arquivo, para quando URL e Content-Type não dizem o formato
+_ASSINATURAS = ((b"%PDF-", "pdf"), (b"PK\x03\x04", "zip"), (b"Rar!\x1a\x07", "rar"))
+
+
+def _tipo(url: str, content_type: str, conteudo: bytes = b"") -> str:
+    """Formato do conteúdo: extensão da URL, senão Content-Type, senão a assinatura dos bytes.
+
+    A extensão só vale se for de um formato conhecido: "mos-...-v2.2" e "...-versao1.0"
+    são PDFs no gov.br, e o ".2" ou ".0" do fim não diz nada.
+    """
     ext = extensao(url.split("!/", 1)[-1])
-    if ext:
+    if ext in _EXTRATORES:
         return ext
     ct = content_type.split(";", 1)[0].strip().lower()
-    return {
-        "text/html": "html",
-        "application/xhtml+xml": "html",
-        "application/pdf": "pdf",
-        "application/zip": "zip",
-        "text/csv": "csv",
-        "text/plain": "txt",
-        "application/xml": "xml",
-        "text/xml": "xml",
-    }.get(ct, "html" if ct.startswith("text/html") else "")
+    if tipo := _POR_CONTENT_TYPE.get(ct, "html" if ct.startswith("text/html") else ""):
+        return tipo
+    for assinatura, tipo in _ASSINATURAS:
+        if conteudo.startswith(assinatura):
+            return tipo
+    return ext
+
+
+def suportado(url: str, content_type: str, conteudo: bytes = b"") -> bool:
+    """True se há extrator para esse conteúdo."""
+    return _tipo(url, content_type, conteudo) in _EXTRATORES
 
 
 def extrair(url: str, content_type: str, conteudo: bytes) -> Extraido:
-    """Extrai texto conforme o tipo (extensão da URL, senão Content-Type)."""
-    tipo = _tipo(url, content_type)
+    """Extrai texto conforme o tipo (extensão da URL, Content-Type ou assinatura dos bytes)."""
+    tipo = _tipo(url, content_type, conteudo)
     extrator = _EXTRATORES.get(tipo)
     if extrator is None:
         return Extraido(status="nao_suportado")
@@ -103,6 +127,7 @@ def _base_padrao(url: str) -> str:
     """
     caminho = url.split("?", 1)[0]
     return caminho if extensao(caminho) or caminho.endswith("/") else caminho + "/"
+
 
 _TITULOS = ["h1", "h2", "h3", "h4"]
 _RUIDO = ["script", "style", "noscript", "nav", "header", "footer", "form", "iframe", "svg"]
@@ -245,6 +270,34 @@ def _zip(conteudo: bytes) -> Extraido:
     return Extraido(status="ok", secoes=[Secao("Conteúdo do arquivo", indice)], filhos=filhos)
 
 
+# --- RAR --------------------------------------------------------------------
+
+
+def _rar(conteudo: bytes) -> Extraido:
+    """RAR (leiautes antigos no gov.br) pela libarchive, com os mesmos limites do ZIP."""
+    import libarchive
+
+    filhos = []
+    with libarchive.memory_reader(conteudo) as arquivo:
+        for n, item in enumerate(arquivo, start=1):
+            if n > MAX_ITENS_ZIP:
+                raise ValueError(f"RAR com mais de {MAX_ITENS_ZIP} itens")
+            nome = item.pathname.replace("\\", "/")
+            if not item.isfile or ".." in nome.split("/"):
+                continue
+            if (item.size or 0) > MAX_BYTES_ITEM_ZIP:
+                continue
+            dados = bytearray()
+            for bloco in item.get_blocks():
+                dados += bloco
+                if len(dados) > MAX_BYTES_ITEM_ZIP:
+                    break
+            else:
+                filhos.append((nome, bytes(dados)))
+    indice = "\n".join(nome for nome, _ in filhos)
+    return Extraido(status="ok", secoes=[Secao("Conteúdo do arquivo", indice)], filhos=filhos)
+
+
 # --- XML (XSD, WSDL, XML) ---------------------------------------------------
 
 _XS = "{http://www.w3.org/2001/XMLSchema}"
@@ -320,6 +373,7 @@ _EXTRATORES = {
     "htm": _html,
     "pdf": _pdf,
     "zip": _zip,
+    "rar": _rar,
     "xsd": _xml,
     "wsdl": _xml,
     "xml": _xml,

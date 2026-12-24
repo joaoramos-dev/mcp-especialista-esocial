@@ -119,6 +119,29 @@ class TestExtrair:
         assert len(nomes) == 21
         assert all(n.startswith("Pacote de Comunicação eSocial v1.6/") for n in nomes)
 
+    def test_pdf_com_url_sem_extensao_conhecida(self):
+        """No gov.br, "mos-...-v2.2" e "...-versao1.0" são PDFs: o ".2" não é extensão."""
+        pdf = (FIX / "mos-manual-de-orientacao-esocial-v2.2.recorte.pdf").read_bytes()
+        for content_type in ("application/pdf", "application/octet-stream"):
+            r = extrair(f"{B}/manuais/mos-manual-de-orientacao-esocial-v2.2", content_type, pdf)
+            assert r.status == "ok"
+            assert r.titulo.startswith("MANUAL DE ORIENTAÇÃO DO ESOCIAL")
+            assert "Versão 2.2" in r.secoes[1].texto
+
+    def test_rar_devolve_filhos(self):
+        r = extrair(
+            f"{B}/manuais/leiautes-do-esocial-s-1-0.rar",
+            "application/octet-stream",
+            (FIX / "leiautes-do-esocial-s-1-0.recorte.rar").read_bytes(),
+        )
+        assert r.status == "ok"
+        assert [n for n, _ in r.filhos] == ["Leiautes do eSocial S-1.0 - Anexo II - Regras de Validação.pdf"]
+        assert r.filhos[0][1].startswith(b"%PDF-")
+
+    def test_formato_sem_extrator_continua_nao_suportado(self):
+        r = extrair(f"{B}/modelos/aviso-de-ferias.doc", "application/msword", b"\xd0\xcf\x11\xe0")
+        assert r.status == "nao_suportado"
+
     def test_xsd_lista_elementos_e_documentacao(self):
         xsd = b"""<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
             <xs:element name="tpInsc" type="xs:byte">
