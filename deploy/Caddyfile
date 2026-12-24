@@ -1,0 +1,6 @@
+# HTTPS na frente do servidor MCP (perfil "https" do docker-compose).
+# DOMINIO vem do .env. Sem domínio próprio, use o do sslip.io com o IP público da VM:
+# 203.0.113.7 -> 203-0-113-7.sslip.io. O certificado do Let's Encrypt é emitido sozinho.
+{$DOMINIO} {
+	reverse_proxy mcp:8000
+}

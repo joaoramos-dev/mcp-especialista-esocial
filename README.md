@@ -119,7 +119,7 @@ docker compose --profile servidor up -d --build
 docker compose --profile servidor run --rm ingestao python -m especialista_esocial.ingestao -v
 ```
 
-Coloque um proxy com HTTPS (Caddy, nginx) na frente da porta 8000 se o servidor for exposto na internet.
+Para expor na internet, acrescente `--profile https` (Caddy na frente da porta 8000, com `DOMINIO` no `.env`). Passo a passo de um servidor gratuito, na Oracle Cloud: [docs/deploy-oracle.md](docs/deploy-oracle.md).
 Configuração no cliente MCP, para clientes que aceitam servidor remoto com cabeçalho:
 
 ```json
