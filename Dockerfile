@@ -3,6 +3,11 @@ FROM python:3.13-slim
 
 RUN pip install --no-cache-dir "uv>=0.9,<1"
 
+# libarchive: leitura dos leiautes antigos publicados em RAR
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libarchive13t64 \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

@@ -338,6 +338,68 @@ async def test_extracao_que_falhou_e_reprocessada_na_proxima_varredura(pool, ori
     assert await pool.fetchval("SELECT COUNT(*) FROM trechos WHERE texto LIKE '%Acrelândia%'") == 1
 
 
+MOS = f"{SUB}/mos-manual-de-orientacao-esocial-v2.2"
+RAR = f"{SUB}/leiautes-do-esocial-s-1-0.rar"
+REGRAS_S10 = f"{RAR}!/Leiautes do eSocial S-1.0 - Anexo II - Regras de Validação.pdf"
+
+
+def _site_antigo() -> dict[str, tuple[str, bytes]]:
+    """Os documentos mais antigos: PDF com URL terminada em "v2.2" e leiautes em RAR."""
+    site = _site()
+    site[SUB] = (HTML, _pagina("Manuais", f'<a href="{MOS}">MOS v2.2</a><a href="{RAR}">Leiautes S-1.0</a>'))
+    site[MOS] = ("application/pdf", (FIX / "mos-manual-de-orientacao-esocial-v2.2.recorte.pdf").read_bytes())
+    site[RAR] = ("application/x-rar", (FIX / "leiautes-do-esocial-s-1-0.recorte.rar").read_bytes())
+    return site
+
+
+async def _extracoes(pool) -> dict[str, str]:
+    linhas = await pool.fetch(
+        "SELECT f.url, v.status_extracao FROM documentos_versao v JOIN fontes f ON f.id = v.fonte_id"
+    )
+    return {linha["url"]: linha["status_extracao"] for linha in linhas}
+
+
+async def test_pdf_sem_extensao_e_itens_de_rar_sao_lidos(pool, originais):
+    await _varrer(pool, originais, _site_antigo())
+    extracoes = await _extracoes(pool)
+    assert extracoes[MOS] == "ok"
+    assert extracoes[RAR] == "ok"
+    assert extracoes[REGRAS_S10] == "ok"
+    assert await pool.fetchval("SELECT origem_id FROM fontes WHERE url = $1", REGRAS_S10) == await pool.fetchval(
+        "SELECT id FROM fontes WHERE url = $1", RAR
+    )
+
+
+async def test_arquivo_que_ganhou_extrator_e_reprocessado(pool, originais, monkeypatch):
+    """Base que já tinha o RAR como `nao_suportado`: a próxima varredura lê o arquivo guardado."""
+    from especialista_esocial.ingestao import varredura as modulo
+    from especialista_esocial.ingestao.extracao import Extraido
+
+    original = modulo.extrair
+    monkeypatch.setattr(
+        modulo, "extrair", lambda url, ct, c: Extraido(status="nao_suportado") if url == RAR else original(url, ct, c)
+    )
+    await _varrer(pool, originais, _site_antigo())
+    assert (await _extracoes(pool))[RAR] == "nao_suportado"
+    monkeypatch.setattr(modulo, "extrair", original)
+
+    rel, _ = await _varrer(pool, originais, _site_antigo())
+    assert rel.reprocessados == [RAR]
+    assert rel.novos == [REGRAS_S10]
+    extracoes = await _extracoes(pool)
+    assert extracoes[RAR] == "ok" and extracoes[REGRAS_S10] == "ok"
+
+
+async def test_formato_sem_extrator_nao_e_reprocessado_todo_dia(pool, originais):
+    doc = f"{SUB}/aviso-de-ferias.doc"
+    site = _site()
+    site[SUB] = (HTML, _pagina("Manuais", f'<a href="{doc}">Aviso de férias</a>'))
+    site[doc] = ("application/msword", b"\xd0\xcf\x11\xe0 modelo")
+    await _varrer(pool, originais, site)
+    rel, _ = await _varrer(pool, originais, site)
+    assert rel.reprocessados == [] and rel.novos == []
+
+
 async def test_varredura_parcial_nao_retira_o_resto(pool, originais):
     await _varrer(pool, originais, _site())
     rel = await varrer(pool, FakeFetcher(_site()), originais, sementes=(SUB,), retirar=False)
