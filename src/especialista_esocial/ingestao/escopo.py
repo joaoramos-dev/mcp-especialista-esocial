@@ -103,6 +103,32 @@ def nome_arquivo(url: str) -> str:
     return unquote(ultimo)
 
 
+# texto de link que não nomeia o destino: "aqui", "Baixar no formato PDF", paginação
+_LINK_GENERICO = re.compile(
+    r"^(?:(?:clique|clicar|acesse|veja)\s+)?aqui$|^(?:baixar|download)\b|^link$|^mais…?$"
+    r"|^saiba mais$|^«|»$|^anterior$|^pr[oó]xim[oa]$|^vers[aã]o (?:completa|reduzida)$",
+    re.I,
+)
+_TITULO_DO_WORD = re.compile(r"^microsoft (?:word|excel|powerpoint) - (.+?)(?:\.(?:docx?|xlsx?|pptx?))?$", re.I)
+
+
+def limpar_titulo(texto: str | None) -> str | None:
+    """Título legível, ou None se o texto não nomeia o documento.
+
+    Tira travessões e pontos das pontas ("- Esquemas XSD ...") e o prefixo que o Word põe
+    nos metadados ("Microsoft Word - arquivo.doc"). Recusa texto sem palavra (números de
+    paginação, "-") e textos genéricos de link.
+    """
+    if not texto:
+        return None
+    t = " ".join(texto.replace("\ufeff", "").split()).strip(" -–—•·.")
+    if m := _TITULO_DO_WORD.match(t):
+        t = m.group(1).strip()
+    if not re.search(r"[^\W\d_]{2}", t) or _LINK_GENERICO.search(t):
+        return None
+    return t[:300]
+
+
 _CLASSES = (
     ("nota_tecnica", re.compile(r"nota[-_ ]?t[eé]cnica|/nt[-_]?\d", re.I)),
     ("nota_orientativa", re.compile(r"nota[-_ ]?orientativa", re.I)),

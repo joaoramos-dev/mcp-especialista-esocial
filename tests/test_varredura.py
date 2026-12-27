@@ -432,3 +432,26 @@ async def test_regra_nova_de_classificacao_vale_para_o_que_ja_esta_na_base(pool,
     assert await pool.fetchval("SELECT tipo_doc FROM fontes WHERE url = $1", PDF) == "nota_orientativa"
     rel, _ = await _varrer(pool, originais, _site())
     assert rel.reclassificados == 0
+
+
+async def test_link_generico_nao_vira_titulo(pool, originais):
+    site = _site(sub=(HTML, _pagina("Manuais", f'<a href="{PDF}">aqui</a> <a href="{PDF}">- Nota Orientativa 03/2025</a>')))
+    await _varrer(pool, originais, site)
+    assert await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", PDF) == "Nota Orientativa 03/2025"
+
+
+async def test_titulo_ruim_gravado_antes_e_corrigido_sem_mudar_o_conteudo(pool, originais):
+    """Página real do gov.br: o botão do menu (`href="#"`) chegou a virar título numa versão antiga."""
+    site = _site(base=(HTML, (FIX / "documentacao-tecnica.html").read_bytes()))
+    await _varrer(pool, originais, site)
+    certo = await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", BASE)
+    assert certo and "menu" not in certo
+    await pool.execute(
+        "UPDATE fontes SET titulo = 'Abrir menu principal de navegação' WHERE url = $1", BASE
+    )
+    await pool.execute("UPDATE fontes SET titulo = '7' WHERE url = $1", CSV)
+
+    rel, _ = await _varrer(pool, originais, site)
+    assert rel.alterados == []
+    assert await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", BASE) == certo
+    assert await pool.fetchval("SELECT titulo FROM fontes WHERE url = $1", CSV) != "7"
