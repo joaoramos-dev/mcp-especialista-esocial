@@ -180,8 +180,13 @@ class _Varredura:
                     enfileirados.add(destino)
                     fila.append(destino)
                 # link com âncora (`regras.html#REGRA_X`) é referência, não o nome da página
-                if texto and "#" not in href and destino not in self.titulos_links:
-                    self.titulos_links[destino] = texto[:300]
+                # o primeiro link que nomeia o destino vale; "aqui" e "Baixar PDF" não nomeiam
+                if (
+                    "#" not in href
+                    and destino not in self.titulos_links
+                    and (titulo := escopo.limpar_titulo(texto))
+                ):
+                    self.titulos_links[destino] = titulo
         return sementes_ok
 
     async def _preservar(self, url: str) -> None:
@@ -190,6 +195,21 @@ class _Varredura:
         if existente:
             self.vistos.add(existente["id"])
             self.vistos.update(await self.registro.marcar_filhos_vistos(existente["id"]))
+
+    def _titulo_inalterado(self, url: str, existente: dict, extraido) -> str | None:
+        """Título para uma fonte que não mudou (None mantém o gravado).
+
+        Sem isso, um título ruim gravado por uma regra antiga ficaria para sempre: o conteúdo
+        não muda, e a fonte não é extraída de novo.
+        """
+        if titulo := self.titulos_links.get(url):
+            return titulo
+        if extraido and (titulo := escopo.limpar_titulo(extraido.titulo)):
+            return titulo  # página HTML: o <title> é extraído a cada varredura
+        gravado = existente.get("titulo")
+        if gravado and escopo.limpar_titulo(gravado) != gravado:
+            return escopo.limpar_titulo(gravado) or escopo.nome_arquivo(url)
+        return None
 
     async def _processar(
         self,
@@ -213,7 +233,7 @@ class _Varredura:
             existente["status_extracao"], url, content_type, conteudo
         ):
             self.vistos.add(existente["id"])
-            await self.registro.marcar_vista(existente["id"], self.titulos_links.get(url))
+            await self.registro.marcar_vista(existente["id"], self._titulo_inalterado(url, existente, extraido))
             if existente["status"] == "retirado":
                 self.relatorio.novos.append(url)  # reapareceu
             else:
@@ -223,7 +243,9 @@ class _Varredura:
 
         if extraido is None:
             extraido = extrair(url, content_type, conteudo)
-        titulo = self.titulos_links.get(url) or extraido.titulo or escopo.nome_arquivo(url)
+        titulo = (
+            self.titulos_links.get(url) or escopo.limpar_titulo(extraido.titulo) or escopo.nome_arquivo(url)
+        )
         ext = escopo.extensao(url.split("!/", 1)[-1]) or ("html" if html else "")
         publicado_em = extraido.publicado_em
         if origem_id is None and not html:

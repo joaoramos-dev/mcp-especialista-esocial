@@ -83,6 +83,33 @@ class TestClassificar:
         assert escopo.classificar(url, titulo) == tipo
 
 
+@pytest.mark.parametrize(
+    ("texto", "titulo"),
+    [
+        ("- Esquemas XSD v. S-1.2 - 17/08/2023", "Esquemas XSD v. S-1.2 - 17/08/2023"),
+        ("- Esquemas XSD v. S-1.3 (até NT 07/2026 rev.).", "Esquemas XSD v. S-1.3 (até NT 07/2026 rev.)"),
+        ("Microsoft Word - NovaVersao- ManualOrientacaoDesenvolvedoreSocial.doc", "NovaVersao- ManualOrientacaoDesenvolvedoreSocial"),
+        ("Empresas", "Empresas"),
+        ("Leiautes  NT\n08/2026", "Leiautes NT 08/2026"),
+        # textos de link que não nomeiam o destino (todos vistos na base real)
+        ("aqui", None),
+        ("Clique aqui", None),
+        ("clicar aqui", None),
+        ("Baixar \ufeffno formato PDF", None),
+        ("Baixar MANUAL no formato PDF", None),
+        ("VERSÃO COMPLETA", None),
+        ("« Anterior", None),
+        ("Mais…", None),
+        ("7", None),
+        ("-", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_limpar_titulo(texto, titulo):
+    assert escopo.limpar_titulo(texto) == titulo
+
+
 class TestExtrair:
     def test_pagina_plone_usa_so_o_conteudo_e_devolve_links(self):
         r = extrair(B, "text/html", (FIX / "documentacao-tecnica.html").read_bytes())
